@@ -1,0 +1,16 @@
+# Bağımlılıklar ve üretilen dosyalar
+node_modules/
+web/node_modules/
+web/dist/
+generated/
+
+# Gizli ayarlar: şifreler, anahtarlar (örneği .env.example'da)
+.env
+.env.*
+!.env.example
+
+# Günlükler ve geçici dosyalar
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db

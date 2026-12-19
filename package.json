@@ -1,0 +1,53 @@
+{
+  "name": "barber-saas-core",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"src/**/*.test.ts\"",
+    "test:e2e": "tsx --test test/integration.test.ts",
+    "prisma:generate": "prisma generate",
+    "prisma:validate": "prisma validate",
+    "prisma:sql": "prisma migrate diff --from-empty --to-schema prisma/schema.prisma --script",
+    "test:api": "tsx --test test/api.test.ts",
+    "dev": "tsx watch src/api/server.ts",
+    "start": "tsx src/api/server.ts",
+    "seed": "tsx scripts/seed.ts",
+    "web": "npm --prefix web run dev",
+    "web:build": "npm --prefix web run build",
+    "web:install": "npm --prefix web install",
+    "test:board": "tsx --test test/board.test.ts",
+    "seed:sira": "tsx scripts/seed.ts --sira",
+    "test:calendar": "tsx --test test/calendar.test.ts",
+    "worker": "tsx src/notify/main.ts",
+    "test:notify": "tsx --test test/notify.test.ts",
+    "test:worker": "tsx --test test/worker.test.ts",
+    "admin": "tsx scripts/admin.ts",
+    "seed:dukkanlar": "tsx scripts/seed-admin.ts",
+    "test:admin": "tsx --test test/admin.test.ts",
+    "test:catalog": "tsx --test test/catalog.test.ts",
+    "test:settings": "tsx --test test/settings.test.ts",
+    "test:push": "tsx --test test/push.test.ts",
+    "test:whatsapp": "tsx --test test/whatsapp.test.ts",
+    "test:kodsuz": "tsx --test test/kodsuz.test.ts",
+    "vapid": "tsx scripts/vapid.ts",
+    "dene:bildirim": "tsx scripts/dene-bildirim.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "@types/web-push": "^3.6.4",
+    "dotenv": "^16.6.1",
+    "prisma": "^7.10.1",
+    "tsx": "^4.23.16"
+  },
+  "dependencies": {
+    "@fastify/cors": "^11.4.3",
+    "@prisma/adapter-pg": "^7.10.1",
+    "@prisma/client": "^7.10.1",
+    "fastify": "^5.12.10",
+    "jose": "^6.3.1",
+    "pg": "^8.23.1",
+    "web-push": "^3.6.7",
+    "zod": "^4.6.7"
+  }
+}

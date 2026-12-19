@@ -1,0 +1,583 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// Berber Randevu & Abonelik Sistemi — çok kiracılı (multi-tenant) şema
+//
+// Prisma 7 sözdizimi: generator "prisma-client", bağlantı adresi prisma.config.ts'te.
+// Prisma 6 kullanıyorsanız: provider = "prisma-client-js" yapın, `output` satırını silin
+// ve datasource bloğuna  url = env("DATABASE_URL")  ekleyin.
+//
+// Kiracı modeli    : tek veritabanı, ortak şema, kiracıya ait her tabloda shopId.
+// Kiracı bütünlüğü : ilişkiler (id, shopId) BİLEŞİK yabancı anahtarıyla kurulur; başka dükkânın
+//                    personeline / hizmetine / müşterisine randevu yazmak veritabanı seviyesinde imkânsız.
+// Zaman            : anlık değerler timestamptz (UTC). Haftalık çalışma saatleri ise dükkânın saat
+//                    diliminde "gece yarısından itibaren dakika" olarak tutulur (yaz saatine dayanıklı).
+//                    Bağlantılar UTC oturumuyla açılır (src/pg.ts); eski kurulumlar için prisma/raw/003_utc.sql.
+// Para             : tam sayı, en küçük birim (kuruş). Float yok.
+// Ek SQL           : prisma/raw/001_constraints.sql (çift randevu engeli, CHECK'ler, kısmi unique)
+//                    prisma/raw/002_rls.sql (kiracı yalıtımı), prisma/raw/roles.sql (veritabanı kullanıcıları)
+// ─────────────────────────────────────────────────────────────────────────────
+
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────────────────────────── Enum'lar ─────────────────────────────
+
+enum UserRole {
+  SUPER_ADMIN
+  OWNER
+  STAFF
+}
+
+enum SubscriptionStatus {
+  TRIAL
+  ACTIVE
+  PAST_DUE // ödeme alınamadı, ek süre (graceEndsAt) içinde
+  PASSIVE
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  REFUNDED
+}
+
+enum BlockKind {
+  HOLIDAY // resmi tatil
+  SICK_LEAVE // hastalık
+  EMERGENCY // acil durum
+  BREAK // mola
+  OTHER
+}
+
+// Geçişler: BOOKED → CHECKED_IN → IN_PROGRESS → COMPLETED
+//           BOOKED → IN_PROGRESS (gelir gelmez koltuğa)
+//           BOOKED/CHECKED_IN → NO_SHOW | CANCELED
+enum AppointmentStatus {
+  BOOKED // randevu var, müşteri henüz gelmedi
+  CHECKED_IN // geldi / bekliyor
+  IN_PROGRESS // işlemde (koltukta)
+  COMPLETED // tamamlandı
+  NO_SHOW // gelmedi
+  CANCELED // iptal
+}
+
+enum AppointmentSource {
+  ONLINE
+  WALK_IN
+  MANUAL
+}
+
+enum CancelReason {
+  CUSTOMER
+  SHOP_CLOSED // takvim kapatma nedeniyle
+  SHOP_MANUAL
+}
+
+enum NotificationChannel {
+  SMS
+  WHATSAPP
+  WEB_PUSH
+}
+
+enum NotificationKind {
+  CONFIRMATION
+  REMINDER_24H
+  REMINDER_1H
+  CANCELED_BY_SHOP
+}
+
+enum JobStatus {
+  PENDING
+  SENDING
+  SENT
+  FAILED
+  SKIPPED
+}
+
+enum DeviceScope {
+  BOARD_COUNTER // tezgâh tableti: tam isim ve telefon, durum butonları
+  BOARD_TV // salona dönük ekran: maskeli bilgi, buton yok
+}
+
+// ───────────────────────────── Kiracı kökü ─────────────────────────────
+
+model Shop {
+  id                 String                @id @default(uuid()) @db.Uuid
+  slug               String                @unique // oleumsrandevu.app/{slug}; berber değiştirebilir
+  shortCode          String                @unique // QR'a gömülür, ASLA değişmez: /q/{shortCode} → güncel slug
+  name               String
+  phone              String?
+  address            String?
+  logoUrl            String?
+  timezone           String                @default("Europe/Istanbul")
+  currency           String                @default("TRY")
+  slotStepMin        Int                   @default(15) // müşteriye gösterilen saat ızgarası (dk)
+  bookingLeadMin     Int                   @default(30) // en erken "şimdi + 30 dk"
+  bookingHorizonDays Int                   @default(30) // en fazla kaç gün ilerisine randevu
+  notifyChannels     NotificationChannel[] @default([SMS])
+  // Bildirimi açık müşteriye 1 saat önceki hatırlatma yalnızca bildirimle gider (SMS / WhatsApp masrafı düşer).
+  // Karar gönderim anında verilir: bildirim gittiyse SMS atlanır, gidemediyse SMS yine gider (src/notify/worker.ts).
+  pushOnlyReminder1h Boolean               @default(false)
+  // Süper Admin'in bu dükkâna verdiği aylık SMS hakkı; boşsa planın kotası (Plan.smsQuotaMonthly) geçerlidir.
+  // Hak bitince hatırlatma / onay / iptal SMS'i gitmez; doğrulama kodları gider (src/sms-quota.ts).
+  smsQuotaOverride   Int?
+  scheduleVersion    Int                   @default(0) // her takvim değişikliğinde +1 → ETag ve gerçek zamanlı olay
+  isPublished        Boolean               @default(true)
+  createdAt          DateTime              @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime              @updatedAt @db.Timestamptz(3)
+
+  users            User[]
+  staff            Staff[]
+  services         Service[]
+  customers        Customer[]
+  workingDays      WorkingDay[]
+  timeBlocks       TimeBlock[]
+  appointments     Appointment[]
+  notificationJobs NotificationJob[]
+  devices          Device[]
+  slugAliases      ShopSlugAlias[]
+  otpCodes         OtpCode[]
+  subscription     Subscription?
+  payments         Payment[]
+  auditLogs        AuditLog[]
+}
+
+// Slug değişince eski adres buraya düşer ve yeni adrese 301 ile yönlenir.
+// Shop.slug ile çakışmaması uygulamada (aynı transaction'da) kontrol edilir.
+model ShopSlugAlias {
+  slug      String   @id
+  shopId    String   @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@index([shopId])
+}
+
+model User {
+  id                String    @id @default(uuid()) @db.Uuid
+  shopId            String?   @db.Uuid // SUPER_ADMIN için null
+  email             String    @unique
+  passwordHash      String
+  totpSecret        String?   // SUPER_ADMIN için zorunlu: ilk girişte doğrulama uygulaması bağlanır
+  totpLastStep      Int?      // son kabul edilen kodun 30 saniyelik dilimi: aynı kod ikinci kez kullanılamaz
+  passwordTemporary Boolean   @default(false) // başkasının verdiği geçici şifre: ilk girişte değiştirmesi istenir
+  name              String
+  role              UserRole
+  isActive          Boolean   @default(true)
+  lastLoginAt       DateTime? @db.Timestamptz(3)
+  createdAt         DateTime  @default(now()) @db.Timestamptz(3)
+
+  shop          Shop?       @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  staff         Staff?
+  blocksCreated TimeBlock[]
+  auditLogs     AuditLog[]
+
+  @@index([shopId])
+}
+
+// Tezgâhtaki tablet / salon TV'si. Panelden bir kez eşlenir; anahtarın yalnızca özeti (sha256) saklanır.
+model Device {
+  id         String      @id @default(uuid()) @db.Uuid
+  shopId     String      @db.Uuid
+  name       String // "Tezgâh tableti"
+  scope      DeviceScope @default(BOARD_COUNTER)
+  tokenHash  String      @unique
+  lastSeenAt DateTime?   @db.Timestamptz(3)
+  revokedAt  DateTime?   @db.Timestamptz(3)
+  createdAt  DateTime    @default(now()) @db.Timestamptz(3)
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@index([shopId])
+}
+
+// Müşteri PWA'sında telefon doğrulama kodu (SMS ya da WhatsApp). Kodun kendisi değil özeti (sha256) saklanır.
+// Kod 5 dakika geçerlidir, en fazla 5 deneme hakkı vardır; aynı numaraya 10 dakikada en fazla 3 kod gönderilir.
+model OtpCode {
+  id         String    @id @default(uuid()) @db.Uuid
+  shopId     String    @db.Uuid
+  phone      String // E.164: +905xxxxxxxxx
+  codeHash   String
+  attempts   Int       @default(0)
+  expiresAt  DateTime  @db.Timestamptz(3)
+  consumedAt DateTime? @db.Timestamptz(3)
+  // Kod hangi kanaldan gitti. WhatsApp ile giden kod dükkânın SMS hakkına sayılmaz (src/sms-quota.ts).
+  channel    NotificationChannel @default(SMS)
+  createdAt  DateTime  @default(now()) @db.Timestamptz(3)
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@index([shopId, phone, createdAt])
+}
+
+// Salon TV'sini kodla eşleştirme. TV bir eşleştirme başlatır: sunucu ona gizli bir cihaz belirteci ve
+// 6 haneli bir kod verir. Tezgâh tabletinde kod girilince Device kaydı bu belirtecin özetiyle açılır;
+// TV aynı belirteçle ekrana bağlanır. İkisi de yalnızca özet (sha256) olarak saklanır, kayıt 10 dakika geçerlidir.
+// Dükkân henüz bilinmediği için kiracı kuralı yoktur: RLS açık ama politika yok, yalnızca sistem kullanıcısı erişir.
+model DevicePairing {
+  id        String    @id @default(uuid()) @db.Uuid
+  codeHash  String    @unique
+  tokenHash String    @unique
+  expiresAt DateTime  @db.Timestamptz(3)
+  shopId    String?   @db.Uuid
+  deviceId  String?   @unique @db.Uuid
+  claimedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+
+  @@index([expiresAt])
+}
+
+// ───────────────────────────── Dükkân içeriği ─────────────────────────────
+
+// Randevu alınabilen kaynak (berber / koltuk). Tek berberli dükkânda da kurulumda bir Staff
+// kaydı açılır; böylece her randevunun staffId'si her zaman vardır.
+model Staff {
+  id        String   @id @default(uuid()) @db.Uuid
+  shopId    String   @db.Uuid
+  userId    String?  @unique @db.Uuid // panele giriş yapan çalışansa
+  name      String
+  color     String?
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  shop         Shop           @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  user         User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
+  services     StaffService[]
+  workingDays  WorkingDay[]
+  timeBlocks   TimeBlock[]
+  appointments Appointment[]
+
+  @@unique([id, shopId])
+  @@index([shopId])
+}
+
+model Service {
+  id          String   @id @default(uuid()) @db.Uuid
+  shopId      String   @db.Uuid
+  name        String
+  durationMin Int
+  priceMinor  Int // kuruş
+  isActive    Boolean  @default(true) // silmek yerine pasife al: geçmiş randevular bu kayda bağlı
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  shop         Shop           @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  staff        StaffService[]
+  appointments Appointment[]
+
+  @@unique([id, shopId])
+  @@index([shopId])
+}
+
+// Hangi çalışan hangi hizmeti veriyor. Hizmetin hiç satırı yoksa "Herkes" (sonradan eklenenler dahil);
+// satır varsa yalnızca listedekiler. Açık listeden son kişi çıkarılamaz (src/catalog.service.ts).
+model StaffService {
+  shopId    String @db.Uuid
+  staffId   String @db.Uuid
+  serviceId String @db.Uuid
+
+  staff   Staff   @relation(fields: [staffId, shopId], references: [id, shopId], onDelete: Cascade)
+  service Service @relation(fields: [serviceId, shopId], references: [id, shopId], onDelete: Cascade)
+
+  @@id([staffId, serviceId])
+  @@index([shopId])
+}
+
+// Dükkâna özgü müşteri kaydı (PWA'da telefon doğrulamasıyla oluşur). Telefon E.164: +905xxxxxxxxx
+model Customer {
+  id              String    @id @default(uuid()) @db.Uuid
+  shopId          String    @db.Uuid
+  name            String
+  phone           String
+  phoneVerifiedAt DateTime? @db.Timestamptz(3)
+  marketingOptIn  Boolean   @default(false) // ticari ileti izni; hatırlatmalardan ayrı
+  // Müşterinin seçtiği mesaj kanalı: randevu alırken ("Kod ve mesajlar nereden gelsin?") ya da randevu sayfasında.
+  // Boşsa dükkânın varsayılanı (notifyChannels[0]). Dükkân WhatsApp'ı kapattıysa seçim ne olursa olsun SMS gider.
+  notifyChannel   NotificationChannel?
+  notes           String?
+  createdAt       DateTime  @default(now()) @db.Timestamptz(3)
+
+  shop              Shop               @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  appointments      Appointment[]
+  pushSubscriptions PushSubscription[]
+  notificationJobs  NotificationJob[]
+
+  @@unique([id, shopId])
+  @@unique([shopId, phone])
+}
+
+// Müşterinin "Bildirimleri aç" dediği tarayıcı (Web Push). endpoint tarayıcının push sunucusundaki adresidir
+// (Google, Mozilla, Apple, Microsoft); p256dh ve auth mesajın uçtan uca şifrelenmesi içindir.
+// Tekillik müşteri + endpoint: aynı telefon birden çok dükkânın (ve aynı dükkânda iki müşterinin) bildirimini
+// alabilir. Push sunucusu aboneliğin bittiğini söylerse (404/410) satır silinir. Bildirim SMS'in yerine değil,
+// yanında gider.
+model PushSubscription {
+  id         String    @id @default(uuid()) @db.Uuid
+  shopId     String    @db.Uuid
+  customerId String    @db.Uuid
+  endpoint   String
+  p256dh     String
+  auth       String
+  userAgent  String? // "Android · Chrome" gibi kısa ad; panelde ve sorun ararken
+  createdAt  DateTime  @default(now()) @db.Timestamptz(3)
+  lastSentAt DateTime? @db.Timestamptz(3)
+
+  customer Customer @relation(fields: [customerId, shopId], references: [id, shopId], onDelete: Cascade)
+
+  @@unique([customerId, endpoint])
+  @@index([shopId])
+  @@index([endpoint])
+}
+
+// ───────────────────────────── Takvim, katman 1: haftalık sabit mesai ─────────────────────────────
+//
+// staffId = null → dükkân geneli mesai.   staffId = X → X çalışanına özel mesai.
+// Okuma kuralı:
+//   dükkân satırı yok ya da isOpen=false → o gün KAPALI
+//   çalışan satırı yok                   → dükkân mesaisini devral
+//   çalışan satırı isOpen=false          → çalışan o gün izinli
+//   çalışan satırı isOpen=true           → dükkân ∩ çalışan saatleri
+// "Her Pazar kapalı" = tek satırda isOpen=false. Saatler silinmez; gün tekrar açılınca geri gelir.
+// (Dükkân satırlarının tekilliği 001_constraints.sql'deki kısmi unique index ile sağlanır.)
+model WorkingDay {
+  id        String   @id @default(uuid()) @db.Uuid
+  shopId    String   @db.Uuid
+  staffId   String?  @db.Uuid
+  weekday   Int // ISO: 1 = Pazartesi … 7 = Pazar
+  isOpen    Boolean  @default(true)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  shop      Shop              @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  staff     Staff?            @relation(fields: [staffId, shopId], references: [id, shopId], onDelete: Cascade)
+  intervals WorkingInterval[]
+
+  @@unique([id, shopId])
+  @@unique([shopId, staffId, weekday])
+}
+
+// Bir günün birden çok aralığı olabilir (öğle arası: 09:00–12:00 ve 13:00–19:00)
+model WorkingInterval {
+  id           String @id @default(uuid()) @db.Uuid
+  shopId       String @db.Uuid
+  workingDayId String @db.Uuid
+  startMin     Int // gece yarısından dakika, [0, 1440)
+  endMin       Int // (startMin, 1440]
+
+  workingDay WorkingDay @relation(fields: [workingDayId, shopId], references: [id, shopId], onDelete: Cascade)
+
+  @@index([workingDayId])
+  @@index([shopId])
+}
+
+// ───────────────────────────── Takvim, katman 2: anlık kapatmalar ─────────────────────────────
+//
+// Resmi tatil, hastalık, acil durum, "bugün 14:00–16:00 yokum" → TEK SATIR INSERT.
+// Bu satır, o zaman aralığının "pasif" olduğunun kaydıdır: slot satırı üretilmez, müsaitlik bu satırlar
+// çıkarılarak hesaplanır. staffId = null → bütün dükkân. Tam gün = yerel [00:00, ertesi gün 00:00).
+model TimeBlock {
+  id          String    @id @default(uuid()) @db.Uuid
+  shopId      String    @db.Uuid
+  staffId     String?   @db.Uuid
+  startsAt    DateTime  @db.Timestamptz(3)
+  endsAt      DateTime  @db.Timestamptz(3)
+  allDay      Boolean   @default(false) // yalnızca arayüz gösterimi için
+  kind        BlockKind @default(OTHER)
+  reason      String?
+  createdById String?   @db.Uuid
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+
+  shop      Shop   @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  staff     Staff? @relation(fields: [staffId, shopId], references: [id, shopId], onDelete: Cascade)
+  createdBy User?  @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([shopId, startsAt, endsAt])
+  @@index([shopId, staffId, startsAt])
+}
+
+// ───────────────────────────── Randevular ─────────────────────────────
+//
+// Aktif randevular (iptal ve gelmedi hariç) aynı çalışanda ÇAKIŞAMAZ; 001_constraints.sql'deki
+// EXCLUDE kısıtı bunu uygulama hatasından bağımsız garanti eder. Bir çalışanda aynı anda en fazla
+// bir IN_PROGRESS randevu olabilir (kısmi unique index).
+// Hizmet adı, süre ve fiyat randevuya kopyalanır: hizmet sonradan değişse geçmiş bozulmaz.
+model Appointment {
+  id              String             @id @default(uuid()) @db.Uuid
+  shopId          String             @db.Uuid
+  staffId         String             @db.Uuid
+  serviceId       String             @db.Uuid
+  customerId      String             @db.Uuid
+  startsAt        DateTime           @db.Timestamptz(3)
+  endsAt          DateTime           @db.Timestamptz(3)
+  status          AppointmentStatus  @default(BOOKED)
+  prevStatus      AppointmentStatus? // canlı ekrandaki "Geri Al" için son geçişten önceki durum
+  statusChangedAt DateTime?          @db.Timestamptz(3)
+  source          AppointmentSource  @default(ONLINE)
+  serviceName     String
+  durationMin     Int
+  priceMinor      Int
+  note            String?
+  cancelReason    CancelReason?
+  checkedInAt     DateTime?          @db.Timestamptz(3)
+  startedAt       DateTime?          @db.Timestamptz(3)
+  completedAt     DateTime?          @db.Timestamptz(3)
+  canceledAt      DateTime?          @db.Timestamptz(3)
+  revision        Int                @default(0) // iki tablet aynı anda dokunursa çakışmayı yakalar
+  manageToken     String             @unique @default(uuid()) // SMS'teki "iptal / değiştir" bağlantısı
+  createdAt       DateTime           @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime           @updatedAt @db.Timestamptz(3)
+
+  shop             Shop              @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  staff            Staff             @relation(fields: [staffId, shopId], references: [id, shopId], onDelete: NoAction)
+  service          Service           @relation(fields: [serviceId, shopId], references: [id, shopId], onDelete: NoAction)
+  customer         Customer          @relation(fields: [customerId, shopId], references: [id, shopId], onDelete: NoAction)
+  notificationJobs NotificationJob[]
+
+  @@unique([id, shopId])
+  @@index([shopId, startsAt])
+  @@index([shopId, staffId, startsAt])
+  @@index([customerId])
+}
+
+// ───────────────────────────── Bildirimler (outbox) ─────────────────────────────
+//
+// Randevu oluşurken aynı transaction'da yazılır (onay + 24 saat + 1 saat önce). İşçi süreç (src/notify):
+//   UPDATE … SET status='SENDING' WHERE id IN (SELECT … WHERE status='PENDING' AND "runAt" <= now()
+//   ORDER BY "runAt" FOR UPDATE SKIP LOCKED LIMIT 50)   → birden çok işçi aynı işi alamaz.
+// channel = müşterinin seçtiği kanal (Customer.notifyChannel; dükkân WhatsApp'ı açtıysa), yoksa dükkânın ilk tercihi
+// (notifyChannels[0]); kalıcı hata olursa işçi sıradaki kanala geçer (WhatsApp → SMS).
+// Müşteri bildirimi açtıysa hatırlatma ve iptal için ayrıca channel = WEB_PUSH işi açılır (SMS'in yanında,
+// aynı runAt; src/push.service.ts). WEB_PUSH başka kanala düşmez, dükkânın kanal tercihi ona dokunmaz.
+// dedupeKey = "{appointmentId}:{kind}:{channel}" → aynı hatırlatma iki kez kuyruğa girmez.
+// lockedAt: işçinin işi aldığı an; işçi çökerse 5 dakika sonra iş yeniden kuyruğa döner.
+model NotificationJob {
+  id            String              @id @default(uuid()) @db.Uuid
+  shopId        String              @db.Uuid
+  appointmentId String              @db.Uuid
+  customerId    String              @db.Uuid
+  kind          NotificationKind
+  channel       NotificationChannel
+  runAt         DateTime            @db.Timestamptz(3)
+  status        JobStatus           @default(PENDING)
+  attempts      Int                 @default(0)
+  lastError     String?
+  sentAt        DateTime?           @db.Timestamptz(3)
+  lockedAt      DateTime?           @db.Timestamptz(3)
+  providerRef   String? // sağlayıcının mesaj numarası (Netgsm jobid, WhatsApp mesaj kimliği)
+  smsParts      Int? // SMS ile gittiyse kaç SMS tuttu (uzun mesaj 2–3 SMS sayılır; operatör parça başına ücretlendirir)
+  dedupeKey     String              @unique
+  createdAt     DateTime            @default(now()) @db.Timestamptz(3)
+
+  shop        Shop        @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  appointment Appointment @relation(fields: [appointmentId, shopId], references: [id, shopId], onDelete: Cascade)
+  customer    Customer    @relation(fields: [customerId, shopId], references: [id, shopId], onDelete: Cascade)
+
+  @@index([status, runAt])
+  @@index([shopId])
+}
+
+// ───────────────────────────── Abonelik ve ödeme (Süper Admin) ─────────────────────────────
+//
+// Durum her istekte tarihlerden hesaplanır (src/api/subscription.ts): TRIAL ve trialEndsAt geçmişse ya da
+// ACTIVE ve currentPeriodEnd geçmişse (graceEndsAt'e kadar "ödeme gecikti", sonra) dükkân fiilen PASİF sayılır.
+// status = PASSIVE yalnızca Süper Admin'in askıya almasıdır (canceledAt = askı anı); dönem sürse de pasiftir.
+// Ödeme kaydedilince yeni dönem mevcut kapsamın bittiği yerden başlar (src/admin/billing.ts), ek süre 7 gün.
+// Zamanlanmış görev yalnızca e-posta ve kayıt düzeni içindir; doğruluğun kaynağı değildir.
+
+model Plan {
+  id              String  @id @default(uuid()) @db.Uuid
+  code            String  @unique
+  name            String
+  priceMinor      Int
+  currency        String  @default("TRY")
+  intervalMonths  Int     @default(1)
+  maxStaff        Int     @default(1)
+  smsQuotaMonthly Int     @default(0) // pakete dahil SMS; aşım ayrı ücretlenir
+  isActive        Boolean @default(true)
+
+  subscriptions Subscription[]
+}
+
+model Subscription {
+  id                 String             @id @default(uuid()) @db.Uuid
+  shopId             String             @unique @db.Uuid
+  planId             String?            @db.Uuid
+  status             SubscriptionStatus @default(TRIAL)
+  trialEndsAt        DateTime?          @db.Timestamptz(3)
+  currentPeriodStart DateTime?          @db.Timestamptz(3)
+  currentPeriodEnd   DateTime?          @db.Timestamptz(3)
+  graceEndsAt        DateTime?          @db.Timestamptz(3)
+  canceledAt         DateTime?          @db.Timestamptz(3)
+  createdAt          DateTime           @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime           @updatedAt @db.Timestamptz(3)
+
+  shop     Shop      @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  plan     Plan?     @relation(fields: [planId], references: [id], onDelete: SetNull)
+  payments Payment[]
+
+  @@index([status, trialEndsAt])
+  @@index([status, currentPeriodEnd])
+}
+
+model Payment {
+  id             String        @id @default(uuid()) @db.Uuid
+  shopId         String        @db.Uuid
+  subscriptionId String        @db.Uuid
+  amountMinor    Int
+  currency       String        @default("TRY")
+  status         PaymentStatus @default(PENDING)
+  provider       String // ödeme sağlayıcı kodu ya da "manual" (Süper Admin elle girdi)
+  providerRef    String? // sağlayıcının işlem numarası → webhook tekrar gelse de tek kayıt
+  method         String? // elle girilen ödemede: HAVALE, NAKIT, KART, DIGER
+  note           String?
+  recordedById   String?       @db.Uuid // ödemeyi elle kaydeden / iade eden Süper Admin
+  invoiceNo      String?
+  periodStart    DateTime?     @db.Timestamptz(3)
+  periodEnd      DateTime?     @db.Timestamptz(3)
+  paidAt         DateTime?     @db.Timestamptz(3)
+  failureReason  String?
+  createdAt      DateTime      @default(now()) @db.Timestamptz(3)
+
+  shop         Shop         @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerRef])
+  @@index([shopId, createdAt])
+  @@index([status, createdAt])
+  @@index([status, paidAt])
+}
+
+// Platform geneli ayarlar: tek satır (id = 1), Süper Admin → Sistem'den değişir (src/platform.ts). Satır yoksa
+// varsayılanlar geçerlidir. RLS açık ve politika yok: yalnızca sistem kullanıcısı okur / yazar.
+model PlatformSetting {
+  id                Int      @id @default(1)
+  // Müşteri randevu alırken telefonuna doğrulama kodu gönderilsin mi. Kapalıyken ad ve telefon yeter; onay ve
+  // hatırlatmalar o numaraya gider. Açılınca kodsuz açılmış oturumlar yeniden doğrulama ister.
+  phoneVerification Boolean  @default(false)
+  updatedAt         DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+}
+
+// "Bu günü kim kapattı?" ve Süper Admin işlemleri için iz
+model AuditLog {
+  id        String   @id @default(uuid()) @db.Uuid
+  shopId    String?  @db.Uuid
+  actorId   String?  @db.Uuid
+  action    String // "timeblock.create", "weekday.close", "appointment.status" …
+  entity    String
+  entityId  String?
+  data      Json?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  shop  Shop? @relation(fields: [shopId], references: [id], onDelete: SetNull)
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([shopId, createdAt])
+  @@index([createdAt])
+}

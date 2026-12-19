@@ -1,0 +1,233 @@
+// Berber panelindeki takvim ekranı: okuma, yerel saatle kapatma, çakışma penceresi, "Geri aç",
+// haftalık gün ve müşteri sayfasının anlık akışı. Gerçek PostgreSQL üzerinde.
+// Çalıştırma: npm run test:calendar (APP_DATABASE_URL ve SYSTEM_DATABASE_URL test veritabanını göstermeli)
+import test, { after, before } from 'node:test';
+import assert from 'node:assert/strict';
+import { PrismaClient } from '../generated/prisma/client';
+import { pgAdapter } from '../src/pg'; // .env okumaz: testler yalnızca verilen test veritabanına bağlanır
+import { addDays, isoWeekday, localDateOf, localToUtc } from '../src/availability';
+import { buildApp } from '../src/api/app';
+import { Tokens, hashPassword } from '../src/api/auth';
+import type { SmsSender } from '../src/api/otp';
+import { RealtimeHub } from '../src/realtime';
+import { forShop } from '../src/tenant';
+
+const appUrl = process.env.APP_DATABASE_URL;
+const systemUrl = process.env.SYSTEM_DATABASE_URL;
+if (!appUrl || !systemUrl) throw new Error('APP_DATABASE_URL ve SYSTEM_DATABASE_URL tanımlanmalı');
+
+const app = new PrismaClient({ adapter: pgAdapter(appUrl) });
+const system = new PrismaClient({ adapter: pgAdapter(systemUrl) });
+const tokens = new Tokens('test-anahtari-en-az-otuz-iki-karakter-uzunlugunda');
+const sms: SmsSender = { async send() {} };
+const realtime = new RealtimeHub(appUrl);
+let api: Awaited<ReturnType<typeof buildApp>>;
+let base = '';
+
+const TZ = 'Europe/Istanbul';
+const run = Date.now();
+const today = localDateOf(Date.now(), TZ);
+const monday = addDays(today, 8 - isoWeekday(today)); // gelecek haftanın pazartesisi
+const iso = (date: string, hhmm: string) => {
+  const [h, m] = hhmm.split(':').map(Number);
+  return new Date(localToUtc(date, h * 60 + m, TZ)).toISOString();
+};
+
+let S = { id: '', slug: '', mehmet: '', emre: '', service: '', customer: '' };
+let owner = '';
+let worker = '';
+let otherOwner = '';
+let otherBlock = '';
+
+async function req(method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, opts: { body?: unknown; token?: string } = {}) {
+  const r = await api.inject({ method, url, payload: opts.body as object | undefined, headers: opts.token ? { authorization: `Bearer ${opts.token}` } : {} });
+  return { status: r.statusCode, body: r.body ? JSON.parse(r.body) : null };
+}
+
+async function makeShop(name: string) {
+  const shop = await system.shop.create({
+    data: { slug: `${name}-${run}`, shortCode: `${name}-${run}`, name, subscription: { create: { status: 'TRIAL', trialEndsAt: new Date(Date.now() + 30 * 864e5) } } },
+  });
+  const [oh, sh] = await Promise.all([hashPassword('sahip12345'), hashPassword('calisan12345')]);
+  return forShop(app, shop.id).run(async (tx) => {
+    const o = await tx.user.create({ data: { shopId: shop.id, email: `sahip-${name}-${run}@ornek.test`, passwordHash: oh, name: 'Mehmet', role: 'OWNER' } });
+    const w = await tx.user.create({ data: { shopId: shop.id, email: `calisan-${name}-${run}@ornek.test`, passwordHash: sh, name: 'Emre', role: 'STAFF' } });
+    const mehmet = await tx.staff.create({ data: { shopId: shop.id, name: 'Mehmet', userId: o.id, sortOrder: 1 } });
+    const emre = await tx.staff.create({ data: { shopId: shop.id, name: 'Emre', userId: w.id, sortOrder: 2 } });
+    const service = await tx.service.create({ data: { shopId: shop.id, name: 'Saç kesimi', durationMin: 30, priceMinor: 40000 } });
+    const customer = await tx.customer.create({ data: { shopId: shop.id, name: 'Selim Arslan', phone: '+905550000201' } });
+    // Pazartesi–Cumartesi 09:00–12:30 ve 13:30–19:00, Pazar kapalı; Emre her Pazartesi izinli
+    for (let wd = 1; wd <= 7; wd++) {
+      await tx.workingDay.create({
+        data: { shopId: shop.id, weekday: wd, isOpen: wd !== 7, intervals: { create: [{ startMin: 540, endMin: 750 }, { startMin: 810, endMin: 1140 }] } },
+      });
+    }
+    await tx.workingDay.create({ data: { shopId: shop.id, staffId: emre.id, weekday: 1, isOpen: false } });
+    return { id: shop.id, slug: shop.slug, mehmet: mehmet.id, emre: emre.id, service: service.id, customer: customer.id, ownerEmail: o.email, staffEmail: w.email };
+  });
+}
+
+before(async () => {
+  // Bu testler müşteri oturumunu doğrulama koduyla açar: kod açık (Süper Admin → Sistem)
+  await system.platformSetting.upsert({ where: { id: 1 }, update: { phoneVerification: true }, create: { id: 1, phoneVerification: true } });
+  await realtime.start();
+  api = await buildApp({ app, system, tokens, sms, realtime });
+  base = await api.listen({ port: 0, host: '127.0.0.1' });
+  const [a, b] = await Promise.all([makeShop('takvim-a'), makeShop('takvim-b')]);
+  S = a;
+  const login = async (email: string, password: string) => (await req('POST', '/auth/login', { body: { email, password } })).body.token as string;
+  owner = await login(a.ownerEmail, 'sahip12345');
+  worker = await login(a.staffEmail, 'calisan12345');
+  otherOwner = await login(b.ownerEmail, 'sahip12345');
+  // Gelecek pazartesi 14:30 Mehmet'te randevu
+  await forShop(app, a.id).run((tx) =>
+    tx.appointment.create({
+      data: {
+        shopId: a.id, staffId: a.mehmet, serviceId: a.service, customerId: a.customer, startsAt: iso(monday, '14:30'), endsAt: iso(monday, '15:00'),
+        serviceName: 'Saç kesimi', durationMin: 30, priceMinor: 40000,
+      },
+    }),
+  );
+  otherBlock = (await req('POST', '/panel/time-blocks', { token: otherOwner, body: { date: monday, startMin: 600, endMin: 660 } })).body.id;
+});
+
+after(async () => {
+  await api.close();
+  await realtime.stop();
+  await Promise.all([app.$disconnect(), system.$disconnect()]);
+});
+
+test('takvim: haftalık mesai, çalışanın izinli günü, günler ve randevular', async () => {
+  const r = await req('GET', `/panel/calendar?from=${monday}&days=7`, { token: worker }); // çalışan da okuyabilir
+  assert.equal(r.status, 200);
+  assert.equal(r.body.shop.timezone, TZ);
+  assert.equal(r.body.days.length, 7);
+  assert.equal(r.body.days[0].date, monday);
+  assert.equal(r.body.days[0].weekday, 1);
+  assert.deepEqual(r.body.week.shop[0], { weekday: 1, state: 'OPEN', intervals: [{ startMin: 540, endMin: 750 }, { startMin: 810, endMin: 1140 }] });
+  assert.equal(r.body.week.shop[6].state, 'CLOSED');
+  assert.equal(r.body.week.staff[S.emre][0].state, 'CLOSED', 'Emre pazartesi izinli');
+  assert.equal(r.body.week.staff[S.emre][1].state, 'INHERIT');
+  assert.equal(r.body.week.staff[S.mehmet][0].state, 'INHERIT');
+  assert.deepEqual(r.body.appointments.map((a: { customerName: string }) => a.customerName), ['Selim Arslan']);
+  assert.deepEqual(r.body.blocks, [], 'başka dükkânın kapatması görünmez');
+
+  const def = await req('GET', '/panel/calendar', { token: owner });
+  assert.equal(def.body.days[0].weekday, 1, 'varsayılan: bu haftanın pazartesisi');
+  assert.equal(def.body.days[0].date, addDays(today, 1 - isoWeekday(today)));
+});
+
+test('yerel saatle kapatma: çakışan randevu sorulur; "kalsın" ile kapanır, müşteri o saati görmez', async () => {
+  const body = { date: monday, startMin: 14 * 60, endMin: 16 * 60, kind: 'EMERGENCY' };
+  assert.equal((await req('POST', '/panel/time-blocks', { token: worker, body })).status, 403, 'çalışan kapatamaz');
+
+  const ask = await req('POST', '/panel/time-blocks', { token: owner, body });
+  assert.equal(ask.status, 409);
+  assert.equal(ask.body.error, 'HAS_APPOINTMENTS');
+  assert.deepEqual(
+    ask.body.conflicts.map((c: { customerName: string; staffName: string; serviceName: string }) => [c.customerName, c.staffName, c.serviceName]),
+    [['Selim Arslan', 'Mehmet', 'Saç kesimi']],
+  );
+
+  const ok = await req('POST', '/panel/time-blocks', { token: owner, body: { ...body, policy: 'KEEP' } });
+  assert.equal(ok.status, 201);
+  assert.equal(ok.body.kept, 1);
+  const cal = await req('GET', `/panel/calendar?from=${monday}&days=1`, { token: owner });
+  const block = cal.body.blocks[0];
+  assert.equal(block.startsAt, iso(monday, '14:00'), 'İstanbul 14:00 doğru ana çevrildi');
+  assert.equal(block.endsAt, iso(monday, '16:00'));
+  assert.equal(block.kind, 'EMERGENCY');
+  assert.ok(cal.body.upcoming.some((b: { id: string }) => b.id === ok.body.id));
+
+  const slots = await req('GET', `/public/shops/${S.slug}/slots?date=${monday}&serviceId=${S.service}&staffId=${S.mehmet}`);
+  assert.ok(!slots.body.slots.some((x: string) => x >= iso(monday, '13:31') && x < iso(monday, '16:00')), '14:00–16:00 müşteriye kapalı');
+  assert.ok(slots.body.slots.includes(iso(monday, '16:00')));
+});
+
+test('çok günlük izin: saat verilmezse tam gün, bitiş günü dahil', async () => {
+  const start = addDays(monday, 2);
+  const end = addDays(monday, 3);
+  const r = await req('POST', '/panel/time-blocks', { token: owner, body: { date: start, endDate: end, staffId: S.emre, kind: 'HOLIDAY', reason: 'Yıllık izin' } });
+  assert.equal(r.status, 201);
+  const cal = await req('GET', `/panel/calendar?from=${monday}&days=7`, { token: owner });
+  const b = cal.body.blocks.find((x: { id: string }) => x.id === r.body.id);
+  assert.equal(b.allDay, true);
+  assert.equal(b.startsAt, iso(start, '00:00'));
+  assert.equal(b.endsAt, iso(addDays(end, 1), '00:00'));
+  assert.equal(b.staffId, S.emre);
+  assert.equal(b.reason, 'Yıllık izin');
+
+  const bad = await req('POST', '/panel/time-blocks', { token: owner, body: { date: end, endDate: start } });
+  assert.equal(bad.status, 400);
+  const half = await req('POST', '/panel/time-blocks', { token: owner, body: { date: start, startMin: 600 } });
+  assert.equal(half.status, 400, 'yalnızca başlangıç saati verilemez');
+});
+
+test('"Geri aç": kapatma kalkar, saat yeniden açılır; başka dükkânınki ve çalışan kaldıramaz', async () => {
+  const cal = await req('GET', `/panel/calendar?from=${monday}&days=1`, { token: owner });
+  const id = cal.body.blocks[0].id;
+  assert.equal((await req('DELETE', `/panel/time-blocks/${id}`, { token: worker })).status, 403);
+  assert.equal((await req('DELETE', `/panel/time-blocks/${otherBlock}`, { token: owner })).status, 404);
+  assert.equal((await req('DELETE', `/panel/time-blocks/${id}`, { token: owner })).status, 204);
+  assert.equal((await req('DELETE', `/panel/time-blocks/${id}`, { token: owner })).status, 404);
+  const slots = await req('GET', `/public/shops/${S.slug}/slots?date=${monday}&serviceId=${S.service}&staffId=${S.mehmet}`);
+  assert.ok(slots.body.slots.includes(iso(monday, '15:00')), 'kapatma kalkınca 15:00 yeniden boş');
+  const log = await system.auditLog.findFirst({ where: { shopId: S.id, action: 'timeblock.delete', entityId: id } });
+  assert.ok(log, 'kim geri açtı kaydı var');
+});
+
+test('haftalık gün: çakışmada randevu bilgisi isimlerle gelir; kapatılınca takvimde görünür', async () => {
+  const ask = await req('PUT', '/panel/weekdays/1', { token: owner, body: { isOpen: false, staffId: S.mehmet } });
+  assert.equal(ask.status, 409);
+  assert.equal(ask.body.conflicts[0].customerName, 'Selim Arslan');
+  const ok = await req('PUT', '/panel/weekdays/1', { token: owner, body: { isOpen: false, staffId: S.mehmet, policy: 'KEEP' } });
+  assert.equal(ok.status, 200);
+  const cal = await req('GET', `/panel/calendar?from=${monday}&days=1`, { token: owner });
+  assert.equal(cal.body.week.staff[S.mehmet][0].state, 'CLOSED');
+  await req('PUT', '/panel/weekdays/1', { token: owner, body: { isOpen: true, staffId: S.mehmet } });
+  const back = await req('GET', `/panel/calendar?from=${monday}&days=1`, { token: owner });
+  assert.equal(back.body.week.staff[S.mehmet][0].state, 'INHERIT', 'açınca yeniden dükkânı devralır');
+});
+
+/** SSE akışından ilk olayları okur. */
+async function events(url: string, trigger: () => Promise<unknown>, waitMs = 3000) {
+  const ctrl = new AbortController();
+  const res = await fetch(`${base}${url}`, { signal: ctrl.signal });
+  assert.equal(res.status, 200);
+  const reader = res.body!.getReader();
+  const decoder = new TextDecoder();
+  const got: string[] = [];
+  let buf = '';
+  let fired = false;
+  const deadline = Date.now() + waitMs;
+  try {
+    while (Date.now() < deadline && !got.includes('change')) {
+      const chunk = await Promise.race([reader.read(), new Promise<null>((r) => setTimeout(() => r(null), deadline - Date.now()))]);
+      if (!chunk || chunk.done) break;
+      buf += decoder.decode(chunk.value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n\n')) >= 0) {
+        const ev = /^event: (.+)$/m.exec(buf.slice(0, i))?.[1];
+        buf = buf.slice(i + 2);
+        if (ev) got.push(ev);
+      }
+      if (!fired && got.includes('ready')) {
+        fired = true;
+        await trigger();
+      }
+    }
+  } finally {
+    ctrl.abort();
+  }
+  return got;
+}
+
+test('müşteri sayfasının akışı: berber kapatınca hemen haber gelir; giriş gerekmez, ayrıntı gitmez', async () => {
+  const t0 = Date.now();
+  const got = await events(`/public/shops/${S.slug}/stream`, () =>
+    req('POST', '/panel/time-blocks', { token: owner, body: { date: addDays(monday, 4), startMin: 600, endMin: 660, kind: 'BREAK' } }),
+  );
+  assert.deepEqual(got, ['ready', 'change']);
+  assert.ok(Date.now() - t0 < 2000);
+  assert.equal((await fetch(`${base}/public/shops/olmayan-${run}/stream`)).status, 404);
+});
