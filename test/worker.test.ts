@@ -248,3 +248,15 @@ test('iki işçi aynı anda çalışsa da her mesaj bir kez gider', async () => 
   assert.equal(new Set(sms.sent.map((m) => m.text)).size, 8, 'aynı mesaj iki kez gitmedi');
   for (const id of ids) assert.equal((await jobsOf(id))[0].status, 'SENT');
 });
+
+test('telefonsuz müşteriye (tezgâhtan kapıdan gelen) SMS/WhatsApp gitmez, iş atlanır', async () => {
+  const c = await forShop(app, shop.id).run((tx) => tx.customer.create({ data: { shopId: shop.id, name: 'Kapıdan Gelen', phone: null } }));
+  const a = await bookAppointment(forShop(app, shop.id), { staffId: shop.staff, serviceId: shop.service, customerId: c.id, startsAt: at(day, '18:00'), source: 'MANUAL' });
+  await worker(new Date()).tick();
+  assert.equal(sms.sent.length, 0);
+  const jobs = await jobsOf(a.id);
+  assert.ok(jobs.length > 0);
+  const confirm = jobs.find((j) => j.kind === 'CONFIRMATION');
+  assert.equal(confirm?.status, 'SKIPPED');
+  assert.equal(confirm?.lastError, 'NO_PHONE');
+});

@@ -4,6 +4,7 @@ import { ACTION_DONE, ACTION_LABEL, STATUS_LABEL, changeStatus, claimPairing, li
 import type { Action, ChairRow, DeviceInfo, QueueRow, Row } from './api';
 import { BoardHeader, hm, phoneText, progressOf } from './common';
 import { toggleFullscreen, useLiveBoard, useTick, useWakeLock } from './live';
+import { AddChairDialog, MoveDialog, WalkInDialog, takeCandidate } from './WalkIn';
 
 const UNDO_MS = 10_000;
 
@@ -30,6 +31,10 @@ export function Counter({ token, onUnpaired }: { token: string; onUnpaired: () =
   const [toast, setToast] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
   const [allDone, setAllDone] = useState(false);
+  // Kapıdan gelen (null: koltuk seçilmeden), boş koltuğa alma, koltuk ekleme pencereleri
+  const [walkIn, setWalkIn] = useState<{ staffId: string | null } | null>(null);
+  const [take, setTake] = useState<{ row: QueueRow; toStaff: { id: string; name: string } } | null>(null);
+  const [chairOpen, setChairOpen] = useState(false);
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   const say = (text: string) => {
@@ -93,10 +98,20 @@ export function Counter({ token, onUnpaired }: { token: string; onUnpaired: () =
   }
   const tz = data.shop.timezone;
   const staffName = (id: string) => data.staff.find((s) => s.id === id)?.name ?? '';
+  const finished = (text: string) => {
+    setWalkIn(null);
+    setTake(null);
+    setChairOpen(false);
+    say(text);
+    void live.refresh();
+  };
 
   return (
     <div className="b-root b-counter">
       <BoardHeader shop={data.shop} subtitle="Canlı sıra · Tezgâh modu" now={now} conn={live.conn}>
+        <button type="button" className="b-btn b-btn-start b-head-btn" onClick={() => setWalkIn({ staffId: null })}>
+          + Müşteri
+        </button>
         <button type="button" className="b-icon-btn" aria-label="Menü" aria-haspopup="dialog" onClick={() => setMenu(true)}>
           <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <circle cx="5" cy="12" r="2" />
@@ -115,13 +130,20 @@ export function Counter({ token, onUnpaired }: { token: string; onUnpaired: () =
               staffName={s.name}
               cur={data.inChair.find((c) => c.staffId === s.id) ?? null}
               next={data.queue.find((q) => q.staffId === s.id) ?? null}
+              cand={takeCandidate(data, s.id, now)}
+              candFrom={staffName}
               tz={tz}
               now={now}
               pending={pending}
               onAct={act}
+              onWalkIn={() => setWalkIn({ staffId: s.id })}
+              onTake={(row) => setTake({ row, toStaff: s })}
             />
           ))}
           {data.staff.length === 0 && <p className="b-muted">Henüz çalışan eklenmemiş.</p>}
+          <button type="button" className="b-chair-add" onClick={() => setChairOpen(true)}>
+            + Koltuk ekle
+          </button>
           {undo && (
             <div role="status" className="b-undo">
               <span>{undo.text}</span>
@@ -205,6 +227,23 @@ export function Counter({ token, onUnpaired }: { token: string; onUnpaired: () =
         </div>
       )}
 
+      {walkIn && <WalkInDialog token={token} data={data} staffId={walkIn.staffId} onClose={() => setWalkIn(null)} onDone={finished} onUnpaired={onUnpaired} />}
+      {take && (
+        <MoveDialog
+          token={token}
+          row={take.row}
+          toStaff={take.toStaff}
+          fromName={staffName(take.row.staffId)}
+          onClose={() => {
+            setTake(null);
+            void live.refresh();
+          }}
+          onDone={finished}
+          onUnpaired={onUnpaired}
+        />
+      )}
+      {chairOpen && <AddChairDialog token={token} onClose={() => setChairOpen(false)} onDone={finished} onUnpaired={onUnpaired} />}
+
       {menu && <Menu token={token} onClose={() => setMenu(false)} onUnpaired={onUnpaired} say={say} />}
 
       {toast && (
@@ -216,7 +255,19 @@ export function Counter({ token, onUnpaired }: { token: string; onUnpaired: () =
   );
 }
 
-function ChairCard(p: { staffName: string; cur: ChairRow | null; next: QueueRow | null; tz: string; now: number; pending: string | null; onAct: (r: Row, a: Action) => void }) {
+function ChairCard(p: {
+  staffName: string;
+  cur: ChairRow | null;
+  next: QueueRow | null;
+  cand: QueueRow | null;
+  candFrom: (staffId: string) => string;
+  tz: string;
+  now: number;
+  pending: string | null;
+  onAct: (r: Row, a: Action) => void;
+  onWalkIn: () => void;
+  onTake: (r: QueueRow) => void;
+}) {
   const { cur, next, tz, now } = p;
   if (cur) {
     const plannedEnd = Date.parse(cur.startedAt ?? cur.startsAt) + cur.durationMin * 60_000;
@@ -273,8 +324,25 @@ function ChairCard(p: { staffName: string; cur: ChairRow | null; next: QueueRow 
           </button>
         </>
       ) : (
-        <span className="b-muted">Bugün bekleyen yok</span>
+        !p.cand && <span className="b-muted">Bugün bekleyen yok</span>
       )}
+      {p.cand && (
+        <div className="b-take">
+          <span className="b-muted">
+            Bekleyen müşteri · {p.candFrom(p.cand.staffId)} sırasında
+            <span className="b-chip b-chip-arrived b-chip-sm">Geldi</span>
+          </span>
+          <span className="b-take-who">
+            <strong>{p.cand.customerName}</strong> · {p.cand.serviceName}, {p.cand.durationMin} dk
+          </span>
+          <button type="button" className={`b-btn b-btn-big ${next ? 'b-btn-take' : 'b-btn-start'}`} disabled={p.pending !== null} onClick={() => p.cand && p.onTake(p.cand)}>
+            Bu koltuğa al
+          </button>
+        </div>
+      )}
+      <button type="button" className="b-btn b-btn-secondary b-chair-walk" disabled={p.pending !== null} onClick={p.onWalkIn}>
+        + Kapıdan gelen müşteri
+      </button>
     </article>
   );
 }

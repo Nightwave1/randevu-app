@@ -381,7 +381,7 @@ test('Dükkân ayarı "1 saat önceki hatırlatma yalnızca bildirimle": bildiri
 
   const customer = (name: string) => s.db.run((tx) => tx.customer.create({ data: { shopId: s.id, name, phone: `+90544${String(Math.floor(Math.random() * 1e7)).padStart(7, '0')}` } }));
   const [ok, gone, slow, none] = [{ id: s.customer, phone: '' }, await customer('Gone'), await customer('Yavaş'), await customer('Abone değil')];
-  ok.phone = (await system.customer.findUniqueOrThrow({ where: { id: s.customer } })).phone;
+  ok.phone = (await system.customer.findUniqueOrThrow({ where: { id: s.customer } })).phone!;
   const appts = {
     ok: await book(s, 3 * 60, ok.id),
     gone: await book(s, 4 * 60, gone.id),
@@ -417,14 +417,14 @@ test('Dükkân ayarı "1 saat önceki hatırlatma yalnızca bildirimle": bildiri
   assert.match(slow1.WEB_PUSH, /^PENDING:WEB_PUSH: Push sunucusu 503/);
   const reminderSms = (phone: string) => smsOut.sent.filter((m) => m.to === phone && m.text.includes('Hatırlatma'));
   assert.equal(reminderSms(ok.phone).length, 0, 'bildirimi giden müşteriye hatırlatma SMS\'i çıkmadı (onay SMS\'i gider)');
-  assert.equal(reminderSms(gone.phone).length, 1);
+  assert.equal(reminderSms(gone.phone!).length, 1);
   assert.ok(logs.some((l) => /REMINDER_1H → \+90555\*+\d\d: bildirim gitti, SMS gönderilmedi \(dükkân ayarı\)/.test(l)), logs.join('\n'));
 
   // Hatırlatma saatinden 10 dakika geçti ve bildirim hâlâ gidemedi: SMS yine gider
   clock = new Date(+appts.slow.startsAt - 49 * 60_000);
   await worker.tick();
   assert.equal((await r1h(appts.slow)).SMS, 'SENT:null');
-  assert.equal(reminderSms(slow.phone).length, 1);
+  assert.equal(reminderSms(slow.phone!).length, 1);
 
   // Panelde tasarruf: son 30 günde bildirim gittiği için gönderilmeyen SMS
   const st = await req(api, 'GET', '/panel/settings', { token: owner });

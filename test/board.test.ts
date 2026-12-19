@@ -306,3 +306,115 @@ test('bağlı ekranlar listelenir; kaldırılan TV ve bağlantısını kaldıran
   assert.equal((await req('DELETE', '/board/me', { token: counter })).status, 204);
   assert.equal((await req('GET', '/board', { token: counter })).status, 401);
 });
+
+// ───────────────────────── kapıdan gelen, boş koltuğa al, koltuk ekle ─────────────────────────
+
+test('tezgâh: kapıdan gelen müşteri boş koltuğa hemen alınır ya da sıraya eklenir; gelmiş müşteri boş koltuğa geçer; koltuk eklenir', async () => {
+  const shop = await system.shop.create({
+    data: { slug: `kapi-${run}`, shortCode: `kapi-${run}`, name: 'Kapı', subscription: { create: { status: 'TRIAL', trialEndsAt: new Date(Date.now() + 864e5) } } },
+  });
+  const ownerEmail = `sahip-kapi-${run}@ornek.test`;
+  const now = Date.now();
+  const f = await forShop(app, shop.id).run(async (tx) => {
+    const owner = await tx.user.create({ data: { shopId: shop.id, email: ownerEmail, passwordHash: await hashPassword('sahip12345'), name: 'Mehmet', role: 'OWNER' } });
+    const mehmet = await tx.staff.create({ data: { shopId: shop.id, name: 'Mehmet', userId: owner.id, sortOrder: 1 } });
+    const emre = await tx.staff.create({ data: { shopId: shop.id, name: 'Emre', sortOrder: 2 } });
+    const cut = await tx.service.create({ data: { shopId: shop.id, name: 'Saç kesimi', durationMin: 30, priceMinor: 40000 } });
+    const dye = await tx.service.create({ data: { shopId: shop.id, name: 'Saç boyama', durationMin: 60, priceMinor: 90000 } });
+    await tx.staffService.create({ data: { shopId: shop.id, staffId: mehmet.id, serviceId: dye.id } }); // boyamayı yalnızca Mehmet yapar
+    const c = await tx.customer.create({ data: { shopId: shop.id, name: 'Muhammed Nergiz', phone: '+905363998189' } });
+    const ali = await tx.customer.create({ data: { shopId: shop.id, name: 'Ali Kurt', phone: '+905363998190' } });
+    const at = (min: number) => new Date(Math.floor(now / MIN) * MIN + min * MIN);
+    // Mehmet'in koltuğu dolu; Muhammed Mehmet'i bekliyor (gelmiş); Emre'nin 45 dk sonra randevusu var
+    await tx.appointment.create({ data: { shopId: shop.id, staffId: mehmet.id, serviceId: cut.id, customerId: ali.id, startsAt: at(-10), endsAt: at(20), status: 'IN_PROGRESS', startedAt: at(-10), serviceName: 'Saç kesimi', durationMin: 30, priceMinor: 40000 } });
+    const waiting = await tx.appointment.create({ data: { shopId: shop.id, staffId: mehmet.id, serviceId: cut.id, customerId: c.id, startsAt: at(20), endsAt: at(50), status: 'CHECKED_IN', checkedInAt: at(-2), serviceName: 'Saç kesimi', durationMin: 30, priceMinor: 40000 } });
+    await tx.notificationJob.create({ data: { shopId: shop.id, appointmentId: waiting.id, customerId: c.id, kind: 'REMINDER_1H', channel: 'SMS', runAt: at(5), dedupeKey: `${waiting.id}:REMINDER_1H:SMS` } });
+    const later = await tx.appointment.create({ data: { shopId: shop.id, staffId: emre.id, serviceId: cut.id, customerId: ali.id, startsAt: at(45), endsAt: at(75), serviceName: 'Saç kesimi', durationMin: 30, priceMinor: 40000 } });
+    return { mehmet: mehmet.id, emre: emre.id, cut: cut.id, dye: dye.id, waiting: waiting.id, later: later.id };
+  });
+  const tok = (await req('POST', '/board/setup', { body: { email: ownerEmail, password: 'sahip12345', scope: 'BOARD_COUNTER', name: 'Tezgâh' } })).body.token as string;
+  const tvTok = (await req('POST', '/board/setup', { body: { email: ownerEmail, password: 'sahip12345', scope: 'BOARD_TV', name: 'TV' } })).body.token as string;
+
+  // Tezgâh hizmetleri ve kimin verdiğini alır; TV almaz
+  const board = await req('GET', '/board', { token: tok });
+  const svc = (name: string) => board.body.services.find((s: { name: string }) => s.name === name);
+  assert.equal(svc('Saç kesimi').staffIds, null, 'herkes');
+  assert.deepEqual(svc('Saç boyama').staffIds, [f.mehmet]);
+  assert.equal((await req('GET', '/board', { token: tvTok })).body.services, undefined);
+
+  const walk = (body: Record<string, unknown>, token = tok) => req('POST', '/board/walk-ins', { token, body });
+  // TV ekleyemez; Emre boyama yapmaz; Mehmet'in koltuğu dolu; hatalı telefon
+  assert.equal((await walk({ name: 'Can', serviceId: f.cut, staffId: f.emre, start: 'now' }, tvTok)).status, 403);
+  assert.equal((await walk({ name: 'Can Öz', serviceId: f.dye, staffId: f.emre, start: 'now' })).body.error, 'SERVICE_NOT_OFFERED');
+  assert.equal((await walk({ name: 'Can Öz', serviceId: f.cut, staffId: f.mehmet, start: 'now' })).body.error, 'CHAIR_BUSY');
+  assert.equal((await walk({ name: 'Can Öz', phone: '0212 111 22 33', serviceId: f.cut, staffId: f.emre, start: 'now' })).body.error, 'INVALID_PHONE');
+
+  // Emre'nin koltuğu boş: telefonsuz kapıdan gelen hemen koltuğa (45 dk sonraki randevusuna yetişir)
+  const now1 = await walk({ name: 'Can Öz', serviceId: f.cut, staffId: f.emre, start: 'now' });
+  assert.equal(now1.status, 201, JSON.stringify(now1.body));
+  assert.equal(now1.body.status, 'IN_PROGRESS');
+  const a1 = await system.appointment.findUniqueOrThrow({ where: { id: now1.body.id }, include: { customer: true } });
+  assert.deepEqual([a1.source, a1.customer.phone, a1.customer.name], ['WALK_IN', null, 'Can Öz']);
+  assert.equal(await system.notificationJob.count({ where: { appointmentId: a1.id } }), 0, 'karşıdaki müşteriye mesaj gitmez');
+
+  // Mehmet'in sırasına telefonlu kapıdan gelen: Muhammed'den sonraki ilk boşluğa, "geldi"
+  const q = await walk({ name: 'Deniz Ak', phone: '0536 111 22 33', serviceId: f.cut, staffId: f.mehmet, start: 'queue' });
+  assert.equal(q.status, 201);
+  assert.equal(q.body.status, 'CHECKED_IN');
+  const wait = await system.appointment.findUniqueOrThrow({ where: { id: f.waiting } });
+  assert.ok(+new Date(q.body.startsAt) >= +wait.endsAt, 'Muhammed\'den sonra');
+  // Aynı telefonla yeniden: aynı müşteri kaydı
+  await walk({ name: 'Deniz Ak', phone: '+905361112233', serviceId: f.cut, staffId: f.mehmet, start: 'queue' });
+  assert.equal(await system.customer.count({ where: { shopId: shop.id, phone: '+905361112233' } }), 1);
+
+  // Emre'nin işi bitti; Muhammed (Mehmet'i bekliyor) Emre'nin boş koltuğuna geçer ve başlar
+  // (gerçekte iş dakikalar sürer: başlangıcı geriye alınır)
+  await system.appointment.update({ where: { id: now1.body.id }, data: { status: 'COMPLETED', completedAt: new Date(), startsAt: new Date(Date.now() - 20 * MIN), startedAt: new Date(Date.now() - 20 * MIN) } });
+  const m = await system.appointment.findUniqueOrThrow({ where: { id: f.waiting } });
+  assert.equal((await req('POST', `/board/appointments/${f.waiting}/move`, { token: tok, body: { staffId: f.emre, revision: m.revision + 5 } })).body.error, 'STALE_REVISION');
+  const mv = await req('POST', `/board/appointments/${f.waiting}/move`, { token: tok, body: { staffId: f.emre, revision: m.revision } });
+  assert.equal(mv.status, 200, JSON.stringify(mv.body));
+  const moved = await system.appointment.findUniqueOrThrow({ where: { id: f.waiting } });
+  assert.deepEqual([moved.staffId, moved.status], [f.emre, 'IN_PROGRESS']);
+  assert.ok(Math.abs(+moved.startsAt - Date.now()) < 2 * MIN, 'şimdi başladı');
+  assert.equal((await system.notificationJob.findFirstOrThrow({ where: { appointmentId: f.waiting } })).status, 'SKIPPED', 'hatırlatma durdu');
+  // Emre artık dolu; bekleyen (gelmemiş) müşteri ya da kendi koltuğu geçirilemez
+  const later = await system.appointment.findUniqueOrThrow({ where: { id: f.later } });
+  assert.equal((await req('POST', `/board/appointments/${f.later}/move`, { token: tok, body: { staffId: f.mehmet, revision: later.revision } })).body.error, 'NOT_ARRIVED');
+
+  // Koltuk ekle: plan sınırına kadar; yeni koltuk bütün hizmetleri verir ve tahtada görünür
+  const chair = await req('POST', '/board/chairs', { token: tok, body: { name: 'Ali' } });
+  assert.equal(chair.status, 201, JSON.stringify(chair.body));
+  const after = await req('GET', '/board', { token: tok });
+  assert.ok(after.body.staff.some((s: { id: string; name: string }) => s.id === chair.body.id && s.name === 'Ali'));
+  const dyeNow = after.body.services.find((s: { name: string }) => s.name === 'Saç boyama');
+  assert.deepEqual([...dyeNow.staffIds].sort(), [f.mehmet, chair.body.id].sort(), 'yeni koltuk boyamayı da yapar');
+  assert.equal((await req('POST', '/board/chairs', { token: tvTok, body: { name: 'Veli' } })).status, 403);
+  assert.equal((await req('POST', '/board/chairs', { token: tok, body: { name: 'A' } })).status, 400);
+  // Ali'nin koltuğu boş: kapıdan gelen hemen alınır
+  assert.equal((await walk({ name: 'Efe Sarı', serviceId: f.dye, staffId: chair.body.id, start: 'now' })).body.status, 'IN_PROGRESS');
+});
+
+test('tezgâh: hemen başlat bir sonraki randevuya taşıyorsa söylenir', async () => {
+  const shop = await system.shop.create({
+    data: { slug: `kapi2-${run}`, shortCode: `kapi2-${run}`, name: 'Kapı 2', subscription: { create: { status: 'TRIAL', trialEndsAt: new Date(Date.now() + 864e5) } } },
+  });
+  const ownerEmail = `sahip-kapi2-${run}@ornek.test`;
+  const now = Math.floor(Date.now() / MIN) * MIN;
+  const f = await forShop(app, shop.id).run(async (tx) => {
+    const owner = await tx.user.create({ data: { shopId: shop.id, email: ownerEmail, passwordHash: await hashPassword('sahip12345'), name: 'Mehmet', role: 'OWNER' } });
+    const mehmet = await tx.staff.create({ data: { shopId: shop.id, name: 'Mehmet', userId: owner.id } });
+    const svc = await tx.service.create({ data: { shopId: shop.id, name: 'Saç kesimi', durationMin: 30, priceMinor: 40000 } });
+    const c = await tx.customer.create({ data: { shopId: shop.id, name: 'Ayşe Kaya', phone: '+905363998191' } });
+    await tx.appointment.create({ data: { shopId: shop.id, staffId: mehmet.id, serviceId: svc.id, customerId: c.id, startsAt: new Date(now + 15 * MIN), endsAt: new Date(now + 45 * MIN), serviceName: 'Saç kesimi', durationMin: 30, priceMinor: 40000 } });
+    return { mehmet: mehmet.id, svc: svc.id };
+  });
+  const tok = (await req('POST', '/board/setup', { body: { email: ownerEmail, password: 'sahip12345', scope: 'BOARD_COUNTER', name: 'Tezgâh' } })).body.token as string;
+  const r = await req('POST', '/board/walk-ins', { token: tok, body: { name: 'Can Öz', serviceId: f.svc, staffId: f.mehmet, start: 'now' } });
+  assert.equal(r.status, 409);
+  assert.deepEqual([r.body.error, r.body.customerName], ['OVERLAPS_BOOKING', 'Ayşe Kaya']);
+  assert.ok(r.body.freeMin === 14 || r.body.freeMin === 15, 'Ayşe\'ye kalan dakika');
+  // Sıraya eklenince Ayşe'den sonraya
+  const q = await req('POST', '/board/walk-ins', { token: tok, body: { name: 'Can Öz', serviceId: f.svc, staffId: f.mehmet, start: 'queue' } });
+  assert.equal(new Date(q.body.startsAt).toISOString(), new Date(now + 45 * MIN).toISOString(), JSON.stringify(q.body));
+});

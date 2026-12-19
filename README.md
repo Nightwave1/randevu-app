@@ -137,6 +137,25 @@ Dükkândaki cihazda `http://<adres>/ekran` açılır. İki tür vardır:
 - Koltuk doluyken sıradakini "İşleme Al": ekran sorar, onaylanırsa önceki tamamlanıp yenisi başlatılır. Aynı anda iki tabletten basılırsa (revizyon) ikinciye "liste yenilendi" denir.
 - Ekranın kararmaması için Wake Lock kullanılır (HTTPS ya da localhost gerekir); cihazın ekran zaman aşımını da kapatmak önerilir.
 
+### Boş koltuk, kapıdan gelen müşteri, koltuk ekleme (tezgâh tableti)
+
+- **Boş koltuğa al.** Bir koltuk boşken başka çalışanı bekleyen, gelmiş ("Geldi") bir müşteri varsa boş koltuğun
+  kartında "Bekleyen müşteri · Mehmet sırasında" ve **Bu koltuğa al** çıkar. Önce koltuğu dolu olan çalışanı
+  bekleyenler önerilir; hizmeti o koltuktaki çalışan vermiyorsa ya da boş koltuğun bir sonraki randevusuna
+  yetişmeyecekse önerilmez. Onaylanınca randevu boş koltuktaki çalışana geçer, işlem hemen başlar, bekleyen
+  hatırlatmalar durur; eski çalışanın o saati yeni müşteriye açılır.
+- **Kapıdan gelen müşteri.** Başlıktaki **+ Müşteri** ya da boş koltuktaki **+ Kapıdan gelen müşteri**: ad (zorunlu),
+  telefon (isteğe bağlı), koltuk ve hizmet seçilir. **Hemen başla** koltuk boşsa işlemi başlatır (bir sonraki randevuya
+  yetişmiyorsa söyler); **Sıraya ekle** o koltuğun ilk boşluğuna "Geldi" olarak ekler. Telefon yazılırsa müşteri kaydı
+  bulunur ya da açılır (geçmişi birikir); yazılmazsa telefonsuz müşteri açılır. Müşteri karşıda olduğu için mesaj
+  gönderilmez; telefonsuz müşteriye zaten mesaj gidemez (işçi `NO_PHONE` ile atlar).
+- **Koltuk ekle.** Koltuk listesinin altındaki **+ Koltuk ekle** yeni çalışan açar: bütün hizmetleri verir, dükkân
+  saatlerinde çalışır ve online randevu da alır; hizmetleri, saatleri ve panel girişi panelden değiştirilir. Paketin
+  koltuk sınırı geçerlidir. Çalışanın panel girişiyle açılan tezgâh ekranı koltuk ekleyemez (dükkân sahibi ya da
+  sahibin kurduğu tablet ekler).
+- Erken biten bir işin ayrılmış saati, o koltuğa kapıdan gelen ya da başka koltuktan gelen müşteri alınırken bırakılır
+  (çakışma kısıtı bitmiş randevuyu da sayar).
+
 **Denemek.** `npm run seed:sira` şu anın çevresine örnek randevular kurar (son 3 saatte bitenler, Emre'nin koltuğunda süren
 bir işlem, yarım saat içinde gelen biri, sonraki 3 saattekiler; Mehmet'in koltuğu boş), günün hangi saatinde
 çalıştırılırsa çalıştırılsın ekran dolu görünür. Windows'ta `sanal-tv.ps1` bilgisayarda ayrı profilli iki pencere açar:
@@ -420,9 +439,12 @@ Sıra ekranı (`Authorization: Bearer <cihaz belirteci>`; panel girişi de tezg�
 | POST | `/board/pairing/claim` `{ code, name }` | Tablet: TV'deki kodu girer |
 | GET / DELETE | `/board/me` | Bu cihaz / bağlantısını kaldır |
 | GET | `/board/devices`, POST `/board/devices/:id/revoke` | Tablet: bağlı ekranlar |
-| GET | `/board` | Günün sırası: `inChair`, `queue` (tahmini saatlerle), `done` |
+| GET | `/board` | Günün sırası: `inChair`, `queue` (tahmini saatlerle), `done`; tezgâhta ayrıca `services` (kim veriyor) |
 | PATCH | `/board/appointments/:id/status` `{ action, revision, completeCurrent? }` | Tablet: Geldi / İşleme Al / Tamamla / Gelmedi |
 | POST | `/board/appointments/:id/undo` `{ revision }` | Tablet: geri al |
+| POST | `/board/appointments/:id/move` `{ staffId, revision }` | Tablet: gelmiş müşteriyi boş koltuğa al ve başlat |
+| POST | `/board/walk-ins` `{ name, phone?, serviceId, staffId, start: now \| queue }` | Tablet: kapıdan gelen müşteri |
+| POST | `/board/chairs` `{ name }` | Tablet: koltuk (çalışan) ekle |
 | GET | `/board/stream` | Anlık güncellemeler (SSE) |
 
 Süper Admin (`Authorization: Bearer <admin oturumu>`; hepsi sistem kullanıcısıyla, dükkânlar arası):
@@ -471,6 +493,7 @@ ikinci kez çalıştırılırsa bir şey değiştirmez).
 | `src/tenant.ts`, `src/db.ts`, `src/pg.ts` | Kiracı bağlamı (`forShop`), veritabanı istemcileri (UTC oturum) |
 | `src/availability.ts`, `src/queue.ts` | Müsaitlik ve canlı sıra mantığı |
 | `src/calendar.service.ts`, `src/queue.service.ts` | Randevu, kapatma, iptal, durum değişikliği |
+| `src/walkin.service.ts` | Tezgâh: kapıdan gelen müşteri, boş koltuğa alma, koltuk ekleme |
 | `src/catalog.service.ts` | Hizmetler, fiyatlar, çalışanlar, panel girişi, şifre değiştirme |
 | `src/settings.service.ts` | Dükkân ayarları, randevu kuralları, bildirim kanalı, adres değiştirme |
 | `src/push.service.ts`, `src/notify/push.ts` | Bildirim (Web Push): abonelik ve kuyruk; şifreli gönderim, izinli push sunucuları |
@@ -506,10 +529,10 @@ ikinci kez çalıştırılırsa bir şey değiştirmez).
 npm test             # 36 birim test
 npm run test:e2e     # 17 uçtan uca test (servisler + RLS)
 npm run test:api     # 17 API testi
-npm run test:board   # 9 sıra ekranı testi (anlık akış dahil)
+npm run test:board   # 11 sıra ekranı testi (anlık akış, kapıdan gelen, boş koltuğa alma, koltuk ekleme dahil)
 npm run test:calendar # 7 takvim testi (yerel saatle kapatma, çakışma, geri aç, müşteri akışı, açılış / kapanış saatleri)
 npm run test:notify  # 10 bildirim testi (metinler, karar kuralları, Netgsm / WhatsApp istekleri, WhatsApp kodu; veritabanı gerekmez)
-npm run test:worker  # 8 işçi testi (zamanında gönderim, atlama, erteleme, yeniden deneme, SMS'e düşme, iki işçi)
+npm run test:worker  # 9 işçi testi (zamanında gönderim, atlama, erteleme, yeniden deneme, SMS'e düşme, iki işçi, telefonsuz müşteri)
 npm run test:admin   # 7 Süper Admin testi (iki adımlı giriş, deneme sınırı, dükkân açma, ödeme / askı / iade, raporlar, SMS kullanımı ve kota,
                      #   müşteri doğrulama kodu anahtarı)
 npm run test:catalog # 6 hizmet ve çalışan testi (geçici şifre, fiyat, plan sınırı, kim ne yapar, panel girişi, pasife alma)

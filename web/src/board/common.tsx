@@ -43,7 +43,7 @@ export function ConnPill({ conn }: { conn: Connection }) {
 export const hm = (iso: string, tz: string) => timeOf(iso, tz);
 
 /** "0532 111 22 33" */
-export function phoneText(e164?: string) {
+export function phoneText(e164?: string | null) {
   if (!e164) return '';
   const d = e164.replace(/^\+90/, '');
   return /^\d{10}$/.test(d) ? `0${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6, 8)} ${d.slice(8)}` : e164;

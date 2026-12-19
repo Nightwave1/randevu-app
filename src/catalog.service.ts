@@ -40,7 +40,7 @@ export interface StaffInput {
 const ACTIVE_FUTURE = ['BOOKED', 'CHECKED_IN'] as const;
 const trLower = (s: string) => s.trim().toLocaleLowerCase('tr-TR');
 
-const audit = (tx: Tx, a: { shopId: string; actorId: string; action: string; entity: string; entityId?: string; data?: Prisma.InputJsonValue }) =>
+const audit = (tx: Tx, a: { shopId: string; actorId: string | null; action: string; entity: string; entityId?: string; data?: Prisma.InputJsonValue }) =>
   tx.auditLog.create({ data: a });
 
 async function changed(tx: Tx, shopId: string, what: Record<string, unknown>) {
@@ -214,7 +214,7 @@ async function checkLimit(tx: Tx, shopId: string) {
  * { ok: false, conflicts } döner; CANCEL_AND_NOTIFY randevuları iptal eder ve müşterilere haber verir.
  * Pasife alınan çalışanın panel girişi de kapanır (dükkân sahibininki hariç).
  */
-export async function saveStaff(db: TenantDb, id: string | null, p: StaffInput, policy: 'REJECT' | 'CANCEL_AND_NOTIFY', actorId: string, now: Date) {
+export async function saveStaff(db: TenantDb, id: string | null, p: StaffInput, policy: 'REJECT' | 'CANCEL_AND_NOTIFY', actorId: string | null, now: Date) {
   const shopId = db.shopId;
   return db.run(async (tx) => {
     const before = id ? await tx.staff.findFirst({ where: { id }, include: { user: { select: { id: true, role: true } } } }) : null;

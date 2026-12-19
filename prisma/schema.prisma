@@ -291,12 +291,13 @@ model StaffService {
   @@index([shopId])
 }
 
-// Dükkâna özgü müşteri kaydı (PWA'da telefon doğrulamasıyla oluşur). Telefon E.164: +905xxxxxxxxx
+// Dükkâna özgü müşteri kaydı (müşteri sayfasında ad ve telefonla oluşur). Telefon E.164: +905xxxxxxxxx.
+// Tezgâhtan "kapıdan gelen" olarak telefonsuz da eklenebilir (phone boş): ona mesaj gitmez.
 model Customer {
   id              String    @id @default(uuid()) @db.Uuid
   shopId          String    @db.Uuid
   name            String
-  phone           String
+  phone           String?
   phoneVerifiedAt DateTime? @db.Timestamptz(3)
   marketingOptIn  Boolean   @default(false) // ticari ileti izni; hatırlatmalardan ayrı
   // Müşterinin seçtiği mesaj kanalı: randevu alırken ("Kod ve mesajlar nereden gelsin?") ya da randevu sayfasında.

@@ -1028,3 +1028,146 @@ html.board-tv {
     animation: none;
   }
 }
+
+/* ── tezgâh: kapıdan gelen, boş koltuğa al, koltuk ekle ── */
+.b-head-btn {
+  height: 44px;
+  min-width: 0;
+  padding: 0 16px;
+}
+.b-chair-walk {
+  height: 44px;
+  width: 100%;
+}
+.b-take {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--b-line-3);
+}
+.b-take-who {
+  font-size: 15px;
+  color: var(--b-text-2);
+}
+.b-take-who strong {
+  color: var(--b-text);
+  font-size: 17px;
+}
+.b-btn-take {
+  background: transparent;
+  color: #7fd8cc;
+  border: 1px solid var(--b-teal);
+}
+.b-chair-add {
+  min-height: 64px;
+  border-radius: 18px;
+  border: 1px dashed var(--b-line-3);
+  background: transparent;
+  color: var(--b-text-2);
+  font-size: 16px;
+  font-weight: 600;
+  touch-action: manipulation;
+}
+.b-chair-add:hover,
+.b-chair-add:focus-visible {
+  border-color: var(--b-teal);
+  color: #7fd8cc;
+}
+.b-walk {
+  width: min(640px, 100%);
+}
+.b-walk-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.b-opt {
+  font-style: normal;
+  font-weight: 500;
+  color: var(--b-muted-2);
+  margin-left: 4px;
+}
+.b-pick {
+  border: none;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.b-pick legend {
+  padding: 0;
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--b-text-2);
+}
+.b-pick-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.b-pick-btn {
+  min-height: 52px;
+  padding: 6px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--b-line-3);
+  background: #0f1216;
+  color: var(--b-text);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  font-size: 15px;
+  touch-action: manipulation;
+}
+.b-pick-btn span {
+  font-size: 12.5px;
+  color: var(--b-muted);
+}
+.b-pick-btn.on {
+  border-color: var(--b-teal);
+  background: #0f2e2a;
+  box-shadow: 0 0 0 1px var(--b-teal) inset;
+}
+.b-pick-btn:disabled {
+  opacity: 0.4;
+}
+.b-pick-btn .b-pick-free {
+  color: #7bdca4;
+}
+.b-pick-btn .b-pick-busy {
+  color: var(--b-amber);
+}
+.b-walk-note {
+  margin: 0 !important;
+  font-size: 13.5px !important;
+}
+@media (max-width: 640px) {
+  .b-walk-row {
+    grid-template-columns: 1fr;
+  }
+  .b-head-btn {
+    padding: 0 12px;
+  }
+}
+/* Telefon genişliğinde tezgâh başlığı: dükkân adı üstte, saat ve düğmeler altta */
+@media (max-width: 640px) {
+  .b-counter .b-head {
+    height: auto;
+    flex-wrap: wrap;
+    padding: 10px 16px;
+    row-gap: 10px;
+  }
+  .b-counter .b-brand {
+    flex: 1 1 100%;
+  }
+  .b-counter .b-head-right {
+    flex: 1 1 100%;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .b-counter .b-clock {
+    font-size: 24px;
+  }
+}

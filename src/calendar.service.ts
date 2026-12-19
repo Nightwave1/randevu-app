@@ -42,7 +42,7 @@ export class SlotUnavailableError extends Error {
 // ───────────────────────── ortak yardımcılar ─────────────────────────
 
 /** Dükkânın (ya da tek çalışanın) takvim satırlarını kilitler; kilitlenen çalışan id'lerini döner. */
-async function lockStaff(tx: Tx, shopId: string, staffId: string | null): Promise<string[]> {
+export async function lockStaff(tx: Tx, shopId: string, staffId: string | null): Promise<string[]> {
   const rows = await tx.$queryRaw<{ id: string }[]>`
     SELECT id FROM "Staff"
     WHERE "shopId" = ${shopId}::uuid AND (${staffId}::uuid IS NULL OR id = ${staffId}::uuid)

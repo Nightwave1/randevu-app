@@ -12,6 +12,9 @@
  *  GET    /board                             günün sırası (TV'de isimler maskeli, telefon yok)
  *  PATCH  /board/appointments/:id/status     tezgâh: Geldi / İşleme Al / Tamamla / Gelmedi
  *  POST   /board/appointments/:id/undo       tezgâh: son değişikliği geri al (10 sn)
+ *  POST   /board/appointments/:id/move       tezgâh: gelmiş müşteriyi boş koltuğa al ve başlat
+ *  POST   /board/walk-ins                    tezgâh: kapıdan gelen müşteri (hemen koltuğa ya da sıraya)
+ *  POST   /board/chairs                      tezgâh: koltuk (çalışan) ekle
  *  GET    /board/stream                      anlık güncellemeler (Server-Sent Events)
  */
 import type { FastifyInstance } from 'fastify';
@@ -19,6 +22,8 @@ import { z } from 'zod';
 import { dayBounds, localDateOf } from '../../availability';
 import { actionsFor, buildBoard, maskName } from '../../queue';
 import { changeStatus, undoStatus } from '../../queue.service';
+import { addChair, addWalkIn, moveToChair } from '../../walkin.service';
+import { normalizeTrMobile } from '../phone';
 import { forShop, inOrder } from '../../tenant';
 import { DUMMY_HASH, verifyPassword } from '../auth';
 import type { Deps } from '../context';
@@ -171,14 +176,17 @@ export function boardRoutes(d: Deps) {
         const shop = await tx.shop.findUniqueOrThrow({ where: { id: b.shopId }, select: { name: true, slug: true, shortCode: true, timezone: true, logoUrl: true } });
         const date = localDateOf(+now, shop.timezone);
         const { start, end } = dayBounds(date, shop.timezone);
-        const [staff, rows] = await inOrder(
+        const [staff, rows, services, links] = await inOrder(
           () => tx.staff.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }], select: { id: true, name: true, color: true } }),
           () => tx.appointment.findMany({
             // Bugünün randevuları + dünden "işlemde" kalmış (tamamlanmayı unutulmuş) olanlar
             where: { status: { not: 'CANCELED' }, OR: [{ startsAt: { gte: new Date(start), lt: new Date(end) } }, { status: 'IN_PROGRESS' }] },
             orderBy: { startsAt: 'asc' },
             include: { customer: { select: { name: true, phone: true } } },
-          }));
+          }),
+          // Tezgâh: kapıdan gelen müşteri için hizmetler ve hangi çalışanın verdiği (boş liste = herkes)
+          () => (tv ? Promise.resolve([]) : tx.service.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }], select: { id: true, name: true, durationMin: true, priceMinor: true } })),
+          () => (tv ? Promise.resolve([]) : tx.staffService.findMany({ select: { serviceId: true, staffId: true } })));
         const byId = new Map(rows.map((r) => [r.id, r]));
         const board = buildBoard(
           rows.map((r) => ({ id: r.id, staffId: r.staffId, status: r.status, startsAt: +r.startsAt, durationMin: r.durationMin, startedAt: r.startedAt ? +r.startedAt : null })),
@@ -199,7 +207,7 @@ export function boardRoutes(d: Deps) {
           };
           return tv
             ? common
-            : { ...common, phone: r.customer.phone, note: r.note, source: r.source, revision: r.revision, statusChangedAt: r.statusChangedAt, actions: actionsFor(r.status) };
+            : { ...common, serviceId: r.serviceId, phone: r.customer.phone, note: r.note, source: r.source, revision: r.revision, statusChangedAt: r.statusChangedAt, actions: actionsFor(r.status) };
         };
         return {
           now,
@@ -211,6 +219,14 @@ export function boardRoutes(d: Deps) {
           queue: board.queue.map((a) => ({ ...view(a.id), estimatedStart: new Date(a.estimatedStart), delayMin: a.delayMin })),
           done: tv ? [] : board.done.slice(0, 30).map((a) => view(a.id)),
           doneCount: board.done.length,
+          ...(tv
+            ? {}
+            : {
+                services: services.map((s) => {
+                  const who = links.filter((l) => l.serviceId === s.id).map((l) => l.staffId);
+                  return { ...s, staffIds: who.length ? who : null };
+                }),
+              }),
         };
       });
     });
@@ -233,6 +249,42 @@ export function boardRoutes(d: Deps) {
       const { id } = Id.parse(req.params);
       const body = z.object({ revision: z.number().int().min(0) }).parse(req.body);
       return undoStatus(b.db, { appointmentId: id, revision: body.revision, actorId: b.userId, deviceId: b.deviceId });
+    });
+
+    // Gelmiş müşteriyi boş koltuğa al (başka çalışanı bekliyordu) ve işlemi başlat
+    f.post('/board/appointments/:id/move', async (req) => {
+      const b = await requireBoard(d, req, ['BOARD_COUNTER']);
+      const { id } = Id.parse(req.params);
+      const body = z.object({ staffId: z.uuid(), revision: z.number().int().min(0) }).parse(req.body);
+      return moveToChair(b.db, { appointmentId: id, ...body, actorId: b.userId, deviceId: b.deviceId, now: nowOf(d) });
+    });
+
+    // Kapıdan gelen müşteri: ad (telefon isteğe bağlı), hizmet, koltuk; hemen başla ya da sıraya ekle
+    f.post('/board/walk-ins', async (req, reply) => {
+      const b = await requireBoard(d, req, ['BOARD_COUNTER']);
+      const body = z
+        .object({
+          name: z.string().trim().min(2).max(80),
+          phone: z.string().trim().max(20).optional().default(''),
+          serviceId: z.uuid(),
+          staffId: z.uuid(),
+          start: z.enum(['now', 'queue']),
+        })
+        .parse(req.body);
+      const phone = body.phone ? normalizeTrMobile(body.phone) : null;
+      if (body.phone && !phone) throw new HttpError(400, 'INVALID_PHONE');
+      const r = await addWalkIn(b.db, { ...body, phone, actorId: b.userId, deviceId: b.deviceId, now: nowOf(d) });
+      return reply.code(201).send(r);
+    });
+
+    // Koltuk (çalışan) ekle: bütün hizmetleri verir, dükkân saatlerinde çalışır; plan sınırı geçerli
+    f.post('/board/chairs', async (req, reply) => {
+      const b = await requireBoard(d, req, ['BOARD_COUNTER']);
+      // Dükkânın tableti (sahibi kurdu) ya da sahibin panel girişi; çalışan girişi koltuk açamaz
+      if (b.role === 'STAFF') throw new HttpError(403, 'OWNER_REQUIRED');
+      const body = z.object({ name: z.string().trim().min(2).max(40) }).parse(req.body);
+      const r = await addChair(b.db, { name: body.name, actorId: b.userId, now: nowOf(d) });
+      return reply.code(201).send(r);
     });
 
     // ───────────────────────── anlık güncellemeler ─────────────────────────

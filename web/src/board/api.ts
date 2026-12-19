@@ -15,7 +15,8 @@ export interface Row {
   serviceName: string;
   customerName: string;
   // yalnızca tezgâh tabletinde:
-  phone?: string;
+  serviceId?: string;
+  phone?: string | null; // kapıdan gelen telefonsuz eklenebilir
   note?: string | null;
   source?: 'ONLINE' | 'WALK_IN' | 'MANUAL';
   revision?: number;
@@ -51,6 +52,16 @@ export interface BoardData {
   queue: QueueRow[];
   done: Row[];
   doneCount: number;
+  /** Yalnızca tezgâhta: kapıdan gelen müşteri için hizmetler; staffIds null = bütün çalışanlar verir */
+  services?: BoardService[];
+}
+
+export interface BoardService {
+  id: string;
+  name: string;
+  durationMin: number;
+  priceMinor: number;
+  staffIds: string[] | null;
 }
 
 export interface DeviceInfo {
@@ -124,6 +135,13 @@ export const changeStatus = (token: string, id: string, p: { action: Action; rev
   call<{ status: Status; revision: number }>('PATCH', `/board/appointments/${id}/status`, token, p);
 export const undoStatus = (token: string, id: string, revision: number) =>
   call<{ status: Status; revision: number }>('POST', `/board/appointments/${id}/undo`, token, { revision });
+/** Kapıdan gelen müşteri: hemen koltuğa (now) ya da o koltuğun sırasına (queue) */
+export const addWalkIn = (token: string, p: { name: string; phone: string; serviceId: string; staffId: string; start: 'now' | 'queue' }) =>
+  call<{ id: string; status: Status; startsAt: string; staffName: string; customerName: string }>('POST', '/board/walk-ins', token, p);
+/** Gelmiş müşteriyi boş koltuğa al ve işlemi başlat */
+export const moveToChair = (token: string, id: string, p: { staffId: string; revision: number }) =>
+  call<{ status: Status; revision: number; staffName: string }>('POST', `/board/appointments/${id}/move`, token, p);
+export const addChair = (token: string, name: string) => call<{ id: string; name: string; color: string }>('POST', '/board/chairs', token, { name });
 
 /**
  * Anlık güncelleme akışı (Server-Sent Events). EventSource başlık gönderemediği için fetch ile okunur;

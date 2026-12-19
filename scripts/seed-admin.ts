@@ -122,7 +122,7 @@ async function smsHistory(demo: Demo): Promise<boolean> {
     jobs.push(sms('CONFIRMATION', booked, i % 5 === 0 ? 2 : 1));
     if (+a.startsAt - +booked >= 30 * 3600_000) jobs.push(sms('REMINDER_24H', new Date(+a.startsAt - DAY), 1));
     jobs.push(sms('REMINDER_1H', new Date(+a.startsAt - 3600_000), 1));
-    if (i % 3 === 0) {
+    if (i % 3 === 0 && a.customer.phone) {
       const at = new Date(+booked - 60_000);
       codes.push({ shopId: shop.id, phone: a.customer.phone, codeHash: 'ornek', attempts: 0, expiresAt: new Date(+at + 5 * 60_000), consumedAt: new Date(+at + 40_000), createdAt: at });
     }

@@ -140,12 +140,19 @@ export class NotificationWorker {
 
     if (job.channel === 'WEB_PUSH') return this.sendPush(job, now, finish);
 
+    // Tezgâhtan telefonsuz eklenen (kapıdan gelen) müşteri: SMS / WhatsApp gidecek numara yok
+    const phone = job.customer.phone;
+    if (!phone) {
+      await finish({ status: 'SKIPPED', lastError: 'NO_PHONE' });
+      return 'skipped';
+    }
+
     // Dükkân ayarı: bildirimi gittiyse 1 saat önceki hatırlatmanın SMS'i gönderilmez (masraf)
     if (kind === 'REMINDER_1H' && job.shop.pushOnlyReminder1h) {
       const gate = await this.pushGate(a.id, a.startsAt, now);
       if (gate === 'skip') {
         await finish({ status: 'SKIPPED', lastError: 'PUSH_SENT' });
-        this.o.log(`[bildirim] ${kind} → ${maskPhone(job.customer.phone)}: bildirim gitti, ${job.channel === 'WHATSAPP' ? 'WhatsApp' : 'SMS'} gönderilmedi (dükkân ayarı)`);
+        this.o.log(`[bildirim] ${kind} → ${maskPhone(phone)}: bildirim gitti, ${job.channel === 'WHATSAPP' ? 'WhatsApp' : 'SMS'} gönderilmedi (dükkân ayarı)`);
         return 'skipped';
       }
       if (gate === 'wait') {
@@ -180,33 +187,33 @@ export class NotificationWorker {
       const r = await this.reserveSms(job.id, job.shopId, smsParts(msg.text), now);
       if (r.state === 'blocked') {
         await finish({ status: 'SKIPPED', lastError: 'SMS_QUOTA' });
-        this.o.log(`[bildirim] ${kind} → ${maskPhone(job.customer.phone)}: dükkânın bu ayki SMS hakkı bitti (${r.used} / ${r.quota}), SMS gönderilmedi`);
+        this.o.log(`[bildirim] ${kind} → ${maskPhone(phone)}: dükkânın bu ayki SMS hakkı bitti (${r.used} / ${r.quota}), SMS gönderilmedi`);
         return 'skipped';
       }
     }
 
     try {
-      const res = await provider.send({ to: job.customer.phone, text: msg.text, whatsapp: msg.whatsapp });
+      const res = await provider.send({ to: phone, text: msg.text, whatsapp: msg.whatsapp });
       // SMS kotası ve faturası için: uzun mesaj birden çok SMS sayılır (Süper Admin → dükkân → SMS kullanımı)
       await finish({ status: 'SENT', sentAt: now, channel, providerRef: res.providerRef, lastError: null, smsParts: channel === 'SMS' ? smsParts(msg.text) : null });
-      this.o.log(`[bildirim] ${kind} → ${maskPhone(job.customer.phone)} ${channel} ile gönderildi (${provider.name})`);
+      this.o.log(`[bildirim] ${kind} → ${maskPhone(phone)} ${channel} ile gönderildi (${provider.name})`);
       return 'sent';
     } catch (e) {
       const err = e instanceof SendError ? e : new SendError('UNKNOWN', (e as Error).message, false);
       const next = order.slice(order.indexOf(channel) + 1).find((c) => this.o.providers[c]);
       if (err.permanent && next) {
         await finish({ status: 'PENDING', runAt: now, channel: next, lastError: `${channel}: ${err.message}`, attempts: { decrement: 1 }, smsParts: null });
-        this.o.log(`[bildirim] ${kind} → ${maskPhone(job.customer.phone)} ${channel} olmadı (${err.code}); ${next} ile denenecek`);
+        this.o.log(`[bildirim] ${kind} → ${maskPhone(phone)} ${channel} olmadı (${err.code}); ${next} ile denenecek`);
         return 'retried';
       }
       if (err.permanent || job.attempts >= MAX_ATTEMPTS) {
         await finish({ status: 'FAILED', lastError: `${channel}: ${err.message}`, smsParts: null });
-        this.o.log(`[bildirim] ${kind} → ${maskPhone(job.customer.phone)} gönderilemedi: ${err.message}`);
+        this.o.log(`[bildirim] ${kind} → ${maskPhone(phone)} gönderilemedi: ${err.message}`);
         return 'failed';
       }
       const wait = BACKOFF_MIN[Math.min(job.attempts, BACKOFF_MIN.length) - 1];
       await finish({ status: 'PENDING', runAt: new Date(+now + wait * MIN), lastError: `${channel}: ${err.message}`, smsParts: null });
-      this.o.log(`[bildirim] ${kind} → ${maskPhone(job.customer.phone)} geçici hata (${err.code}); ${wait} dk sonra yeniden denenecek`);
+      this.o.log(`[bildirim] ${kind} → ${maskPhone(phone)} geçici hata (${err.code}); ${wait} dk sonra yeniden denenecek`);
       return 'retried';
     }
   }
@@ -243,12 +250,12 @@ export class NotificationWorker {
 
   /** Müşterinin bildirimi açtığı bütün cihazlarına. En az biri aldıysa gönderildi sayılır. */
   private async sendPush(
-    job: { id: string; kind: string; attempts: number; customerId: string; customer: { phone: string }; shop: { name: string; slug: string; timezone: string }; appointment: { id: string; startsAt: Date; serviceName: string; manageToken: string; staff: { name: string } } },
+    job: { id: string; kind: string; attempts: number; customerId: string; customer: { phone: string | null }; shop: { name: string; slug: string; timezone: string }; appointment: { id: string; startsAt: Date; serviceName: string; manageToken: string; staff: { name: string } } },
     now: Date,
     finish: (data: Parameters<PrismaClient['notificationJob']['updateMany']>[0]['data']) => Promise<unknown>,
   ): Promise<'sent' | 'skipped' | 'retried' | 'failed'> {
     const kind = job.kind as NotifyKind;
-    const who = maskPhone(job.customer.phone);
+    const who = (job.customer.phone ? maskPhone(job.customer.phone) : 'telefonsuz müşteri');
     if (!this.o.push) {
       await finish({ status: 'SKIPPED', lastError: 'PUSH_NOT_CONFIGURED' });
       return 'skipped';
