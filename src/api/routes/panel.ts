@@ -11,6 +11,7 @@
  *  DELETE /panel/time-blocks/:id              bir kapatmayı kaldır ("Geri aç")    (yalnızca dükkân sahibi)
  *  POST  /panel/time-blocks/reopen            kapatılmış aralığı yeniden aç        (yalnızca dükkân sahibi)
  *  PUT   /panel/weekdays/:weekday             haftalık sabit gün aç / kapat         (yalnızca dükkân sahibi)
+ *  PUT   /panel/hours                         dükkânın haftalık açılış / kapanış saatleri (yalnızca dükkân sahibi)
  *  POST  /panel/me/password                   kendi şifresini değiştir (geçici şifreyle girene zorunlu)
  *  GET   /panel/catalog                       hizmetler, çalışanlar, plan sınırı
  *  POST  /panel/services · PATCH/DELETE /panel/services/:id · PUT /panel/services/order     (yalnızca dükkân sahibi)
@@ -25,7 +26,7 @@ import type { FastifyInstance } from 'fastify';
 import { inOrder } from '../../tenant';
 import { z } from 'zod';
 import { addDays, dayBounds, isoWeekday, localDateOf, localToUtc } from '../../availability';
-import { closeRange, deleteTimeBlock, getCalendar, reopenRangeTx, setWeekdayOpen } from '../../calendar.service';
+import { closeRange, deleteTimeBlock, getCalendar, reopenRangeTx, setShopHours, setWeekdayOpen } from '../../calendar.service';
 import { CHANNELS, SLOT_STEPS, changeSlug, checkSlug, getSettings, updateSettings } from '../../settings.service';
 import { STAFF_COLORS, changePassword, deleteService, deleteStaff, disableStaffAccount, getCatalog, reorder, saveService, saveStaff, setStaffAccount } from '../../catalog.service';
 import { actionsFor } from '../../queue';
@@ -241,6 +242,30 @@ export function panelRoutes(d: Deps) {
       const r = await setWeekdayOpen(db, { ...body, weekday, actorId: claims.sub });
       if (!r.ok) return reply.code(409).send({ error: 'HAS_APPOINTMENTS', conflicts: r.conflicts.map(conflictView) });
       return { weekday, isOpen: body.isOpen, canceled: r.canceled, kept: r.kept };
+    });
+
+    // Dükkânın haftalık saatleri: { days: [{ weekday, isOpen, intervals: [{ startMin, endMin }] }], policy }.
+    // Yeni saatlerin dışında kalan ileriki randevu varsa 409 HAS_APPOINTMENTS (panel "koru / iptal et" sorar).
+    f.put('/panel/hours', async (req, reply) => {
+      const { claims, db } = await requireStaff(d, req, ['OWNER']);
+      const body = z
+        .object({
+          days: z
+            .array(
+              z.object({
+                weekday: z.number().int().min(1).max(7),
+                isOpen: z.boolean(),
+                intervals: z.array(z.object({ startMin: Minute, endMin: Minute })).max(3),
+              }),
+            )
+            .min(1)
+            .max(7),
+          policy: Policy,
+        })
+        .parse(req.body);
+      const r = await setShopHours(db, { ...body, actorId: claims.sub, now: nowOf(d) });
+      if (!r.ok) return reply.code(409).send({ error: 'HAS_APPOINTMENTS', conflicts: r.conflicts.map(conflictView) });
+      return { changed: r.changed, canceled: r.canceled, kept: r.kept };
     });
 
     // ───────────── şifre ─────────────

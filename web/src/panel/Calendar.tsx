@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, errorText } from '../api';
 import { addDays, dayLong, localDateOf, timeOf } from '../format';
 import { KIND_LABEL, WEEKDAY_NAME, closeTime, conflictsOf, getCalendar, reopenBlock, setWeekday } from './api';
+import { HoursDialog } from './Hours';
 import type { Block, CalendarData, Conflict, Me, Policy, WeekRow } from './api';
 import { CloseDialog, ConflictBox, Modal } from './dialogs';
 import type { Prefill } from './dialogs';
@@ -71,6 +72,7 @@ export function CalendarScreen({ token, me, onUnauthorized }: { token: string; m
   const [tab, setTab] = useState<Tab>('all');
   const [dialog, setDialog] = useState<(Prefill & { conflicts?: Conflict[] }) | null>(null);
   const [weekdayAsk, setWeekdayAsk] = useState<WeekdayAsk | null>(null);
+  const [hoursOpen, setHoursOpen] = useState(false);
   const [blockAsk, setBlockAsk] = useState<Block | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
   const [busy, setBusy] = useState(false);
@@ -318,8 +320,19 @@ export function CalendarScreen({ token, me, onUnauthorized }: { token: string; m
           )}
 
           <section className="p-card">
-            <h2>{staffId ? `${who} · haftalık izin günleri` : 'Haftalık çalışma günleri'}</h2>
-            <p className="p-muted">{staffId ? 'Kapattığın gün her hafta izinli sayılır.' : 'Kapattığın gün her hafta kapalı kalır; saatler saklanır.'}</p>
+            <div className="p-card-head">
+              <h2>{staffId ? `${who} · haftalık izin günleri` : 'Haftalık çalışma günleri'}</h2>
+              {!staffId && isOwner && (
+                <button type="button" className="p-btn p-btn-secondary p-btn-sm" disabled={busy} onClick={() => setHoursOpen(true)}>
+                  Saatleri düzenle
+                </button>
+              )}
+            </div>
+            <p className="p-muted">
+              {staffId
+                ? 'Kapattığın gün her hafta izinli sayılır.'
+                : 'Açılış ve kapanış saatlerini, öğle arasını "Saatleri düzenle"den ayarla. Kapattığın gün her hafta kapalı kalır; saatler saklanır.'}
+            </p>
             {WEEKDAY_NAME.map((name, i) => {
               const wd = i + 1;
               const s = weekdayOn(wd);
@@ -532,6 +545,20 @@ export function CalendarScreen({ token, me, onUnauthorized }: { token: string; m
           onDone={(msg, id) => {
             setDialog(null);
             say(msg, id);
+            void load();
+          }}
+        />
+      )}
+
+      {hoursOpen && (
+        <HoursDialog
+          token={token}
+          data={data}
+          onClose={() => setHoursOpen(false)}
+          onUnauthorized={onUnauthorized}
+          onDone={(message) => {
+            setHoursOpen(false);
+            say(message);
             void load();
           }}
         />

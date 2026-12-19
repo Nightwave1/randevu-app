@@ -1772,3 +1772,135 @@ button.p-block:hover {
     font-size: 13pt;
   }
 }
+
+/* ───────────────────── çalışma saatleri ───────────────────── */
+.p-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.p-btn-sm {
+  height: 40px;
+  padding: 0 14px;
+  font-size: 13.5px;
+}
+.p-hours-list {
+  display: flex;
+  flex-direction: column;
+}
+.p-hours-day {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 0 10px;
+  border-top: 1px solid var(--p-soft);
+}
+.p-hours-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.p-hours-name {
+  width: 92px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.p-hours-day.off .p-hours-name,
+.p-hours-state {
+  color: var(--p-muted);
+}
+.p-hours-state {
+  font-size: 13px;
+}
+.p-hours-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-left: 98px;
+}
+.p-hours-range {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.p-hours-range select {
+  height: 44px;
+  min-width: 92px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--p-line-2);
+  background: var(--p-card);
+  color: var(--p-ink);
+  font: inherit;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+.p-hours-range select:focus {
+  outline: none;
+  border-color: var(--p-brand);
+  box-shadow: 0 0 0 3px rgba(30, 122, 112, 0.2);
+}
+.p-hours-break {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--p-muted);
+  width: 24px;
+}
+.p-hours-range:first-child select:first-of-type {
+  margin-left: 32px;
+}
+.p-hours-x {
+  width: 40px;
+  height: 40px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--p-muted);
+  font-size: 22px;
+  line-height: 1;
+}
+.p-hours-x:hover {
+  background: var(--p-soft);
+  color: var(--p-ink);
+}
+.p-hours-tools {
+  display: flex;
+  flex-wrap: wrap;
+  margin-left: 22px;
+}
+.p-hours-problem {
+  font-size: 13px;
+  color: var(--p-bad);
+  padding-left: 32px;
+}
+.p-hours-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+@media (max-width: 560px) {
+  /* Telefonda gün adı üstte, saatler altında tam genişlikte */
+  .p-hours-body {
+    padding-left: 0;
+  }
+  .p-hours-range:first-child select:first-of-type {
+    margin-left: 0;
+  }
+  .p-hours-break {
+    display: none;
+  }
+  .p-hours-range select {
+    flex: 1;
+    min-width: 0;
+  }
+  .p-hours-tools,
+  .p-hours-problem {
+    margin-left: 0;
+    padding-left: 0;
+  }
+  .p-hours-actions .p-btn {
+    flex: 1;
+  }
+}

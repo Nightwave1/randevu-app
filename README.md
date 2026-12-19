@@ -111,6 +111,12 @@ Her kart ayrı kaydedilir; değişiklik yokken "Kaydet" kapalıdır, "Geri al" k
 - **Saat aralığı / gün kapat:** pencereden ya da takvimde boş bir yere dokunarak. Gün (Bugün / Yarın / tarih), saatler (15 dakikalık), çok günlük izin (son gün), kim için, neden (Mola, Hastalık, Tatil / izin, Acil durum, Diğer), not.
 - **Randevu çakışması:** aralıkta randevu varsa pencere saat, müşteri, hizmet ve berberle listeler: "Randevular kalsın, yeni alımı kapat" ya da "İptal et ve müşterilere haber ver".
 - **Haftalık günler:** "Her Pazar kapalı" tek anahtar; kapatınca saatler saklanır. Çalışan sekmesinde aynı anahtar o çalışanın haftalık izin günüdür.
+- **Açılış / kapanış saatleri** (yalnızca dükkân sahibi): "Haftalık çalışma günleri" kartında **Saatleri düzenle**. Her gün
+  için açık / kapalı, açılış ve kapanış (15 dakikalık adımlarla), **Öğle arası ekle** (günde en fazla 3 aralık), bir günün
+  saatlerini **Tüm açık günlere uygula**. Hatalı saat (kapanış açılıştan önce, üst üste binen aralık) kaydedilmez.
+  Kaydedince müşteri sayfası yeni saatleri hemen gösterir. Yeni saatlerin dışında kalan ileriki randevu varsa liste
+  gösterilir: "Randevular kalsın" ya da "İptal et ve müşterilere haber ver". Çalışanın kendi izin günleri bozulmaz;
+  çalışan dükkân saatleri içinde çalışır. İşlem geçmişine `hours.update` olarak yazılır.
 - **Yaklaşan kapatmalar** listesi ve takvimdeki kapalı bloğa dokunarak "Geri aç".
 - Haftalık ızgara: randevular, kapatmalar, mesai dışı saatler, şu anki saat çizgisi; "Tüm dükkân" sekmesinde her çalışan ayrı şerit. Telefonda tek günlük görünüm.
 - **Müşteri ekranına anında yansır:** kapatma `pg_notify` ile duyurulur, müşteri sayfası `GET /public/shops/:slug/stream` akışından haber alıp boş saatleri hemen yeniler (seçtiği saat kapandıysa uyarılır). Panel de dükkândaki her değişikliği (yeni randevu, iptal) anlık görür.
@@ -388,6 +394,7 @@ Berber paneli:
 | POST | `/panel/time-blocks` `{ start, end, staffId?, kind?, reason?, allDay?, policy? }` | Yalnızca sahip |
 | POST | `/panel/time-blocks/reopen` `{ start, end, staffId? }` | Yalnızca sahip |
 | PUT | `/panel/weekdays/:1-7` `{ isOpen, staffId?, policy? }` | Yalnızca sahip |
+| PUT | `/panel/hours` `{ days: [{ weekday, isOpen, intervals: [{ startMin, endMin }] }], policy? }` | Dükkânın haftalık saatleri; dışında kalan randevu varsa `409 HAS_APPOINTMENTS`. Yalnızca sahip |
 | GET | `/panel/calendar?from=YYYY-AA-GG&days=7` | Sahip, çalışan (haftalık mesai, kapatmalar, randevular, yaklaşan kapatmalar) |
 | DELETE | `/panel/time-blocks/:id` | Yalnızca sahip ("Geri aç") |
 | POST | `/panel/me/password` `{ currentPassword, newPassword }` | Sahip, çalışan (geçici şifreyle de) |
@@ -500,7 +507,7 @@ npm test             # 36 birim test
 npm run test:e2e     # 17 uçtan uca test (servisler + RLS)
 npm run test:api     # 17 API testi
 npm run test:board   # 9 sıra ekranı testi (anlık akış dahil)
-npm run test:calendar # 6 takvim testi (yerel saatle kapatma, çakışma, geri aç, müşteri akışı)
+npm run test:calendar # 7 takvim testi (yerel saatle kapatma, çakışma, geri aç, müşteri akışı, açılış / kapanış saatleri)
 npm run test:notify  # 10 bildirim testi (metinler, karar kuralları, Netgsm / WhatsApp istekleri, WhatsApp kodu; veritabanı gerekmez)
 npm run test:worker  # 8 işçi testi (zamanında gönderim, atlama, erteleme, yeniden deneme, SMS'e düşme, iki işçi)
 npm run test:admin   # 7 Süper Admin testi (iki adımlı giriş, deneme sınırı, dükkân açma, ödeme / askı / iade, raporlar, SMS kullanımı ve kota,

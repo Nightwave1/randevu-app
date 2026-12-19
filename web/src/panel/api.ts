@@ -186,6 +186,10 @@ export const reopenBlock = (token: string, id: string) => call<null>('DELETE', `
 export const setWeekday = (token: string, weekday: number, p: { isOpen: boolean; staffId: string | null; policy: Policy }) =>
   call<{ weekday: number; isOpen: boolean; canceled: number; kept: number }>('PUT', `/panel/weekdays/${weekday}`, token, p);
 
+/** Dükkânın haftalık açılış / kapanış saatleri (tüm hafta birden); yalnızca dükkân sahibi */
+export const saveHours = (token: string, days: { weekday: number; isOpen: boolean; intervals: { startMin: number; endMin: number }[] }[], policy: Policy) =>
+  call<{ changed: number; canceled: number; kept: number }>('PUT', '/panel/hours', token, { days, policy });
+
 /** 409 HAS_APPOINTMENTS yanıtındaki çakışan randevular; başka hata ise null */
 export function conflictsOf(e: unknown): Conflict[] | null {
   if (e instanceof ApiError && e.code === 'HAS_APPOINTMENTS') return (e.body as { conflicts: Conflict[] }).conflicts;

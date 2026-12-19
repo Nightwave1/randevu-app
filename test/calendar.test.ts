@@ -231,3 +231,70 @@ test('müşteri sayfasının akışı: berber kapatınca hemen haber gelir; giri
   assert.ok(Date.now() - t0 < 2000);
   assert.equal((await fetch(`${base}/public/shops/olmayan-${run}/stream`)).status, 404);
 });
+
+test('açılış / kapanış saatleri: haftalık saatler kaydedilir, müşteri yeni saatleri görür, dışında kalan randevu sorulur', async () => {
+  const H = await makeShop('takvim-saat');
+  const tok = (await req('POST', '/auth/login', { body: { email: H.ownerEmail, password: 'sahip12345' } })).body.token as string;
+  const staffTok = (await req('POST', '/auth/login', { body: { email: H.staffEmail, password: 'calisan12345' } })).body.token as string;
+  const tuesday = addDays(monday, 1);
+  // Gelecek salı 18:30 randevu (eski saatlerin içinde: 13:30–19:00)
+  const appt = await forShop(app, H.id).run((tx) =>
+    tx.appointment.create({
+      data: {
+        shopId: H.id, staffId: H.mehmet, serviceId: H.service, customerId: H.customer, startsAt: iso(tuesday, '18:30'), endsAt: iso(tuesday, '19:00'),
+        serviceName: 'Saç kesimi', durationMin: 30, priceMinor: 40000,
+      },
+    }),
+  );
+  const week = (open: (wd: number) => boolean, intervals: { startMin: number; endMin: number }[]) =>
+    Array.from({ length: 7 }, (_, i) => ({ weekday: i + 1, isOpen: open(i + 1), intervals }));
+
+  // Yalnızca dükkân sahibi; hatalı saatler reddedilir
+  const tenToSix = week((wd) => wd !== 7, [{ startMin: 600, endMin: 1080 }]);
+  assert.equal((await req('PUT', '/panel/hours', { token: staffTok, body: { days: tenToSix } })).status, 403);
+  for (const bad of [
+    [{ weekday: 1, isOpen: true, intervals: [{ startMin: 1080, endMin: 600 }] }],
+    [{ weekday: 1, isOpen: true, intervals: [] }],
+    [{ weekday: 1, isOpen: true, intervals: [{ startMin: 540, endMin: 780 }, { startMin: 720, endMin: 1140 }] }],
+    [{ weekday: 1, isOpen: true, intervals: [{ startMin: 540, endMin: 600 }] }, { weekday: 1, isOpen: false, intervals: [] }],
+    [{ weekday: 8, isOpen: true, intervals: [{ startMin: 540, endMin: 600 }] }],
+  ]) {
+    assert.equal((await req('PUT', '/panel/hours', { token: tok, body: { days: bad } })).status, 400, JSON.stringify(bad));
+  }
+
+  // 10:00–18:00: salı 18:30 randevusu dışarıda kalır → sorulur
+  const ask = await req('PUT', '/panel/hours', { token: tok, body: { days: tenToSix } });
+  assert.equal(ask.status, 409);
+  assert.deepEqual(ask.body.conflicts.map((c: { id: string; customerName: string }) => [c.id, c.customerName]), [[appt.id, 'Selim Arslan']]);
+  const cal0 = await req('GET', `/panel/calendar?from=${monday}&days=1`, { token: tok });
+  assert.deepEqual(cal0.body.week.shop[0].intervals, [{ startMin: 540, endMin: 750 }, { startMin: 810, endMin: 1140 }], 'sorulunca hiçbir şey değişmedi');
+
+  // "Kalsın": saatler değişir, randevu yerinde
+  const kept = await req('PUT', '/panel/hours', { token: tok, body: { days: tenToSix, policy: 'KEEP' } });
+  assert.deepEqual(kept.body, { changed: 7, canceled: 0, kept: 1 }, 'kapalı Pazar\'ın saklanan saati de güncellendi');
+  const cal = await req('GET', `/panel/calendar?from=${monday}&days=1`, { token: tok });
+  assert.deepEqual(cal.body.week.shop[0], { weekday: 1, state: 'OPEN', intervals: [{ startMin: 600, endMin: 1080 }] });
+  assert.equal(cal.body.week.staff[H.emre][0].state, 'CLOSED', 'çalışanın kendi izni bozulmadı');
+  const slots = await req('GET', `/public/shops/${H.slug}/slots?date=${monday}&serviceId=${H.service}&staffId=${H.mehmet}`);
+  assert.equal(slots.body.slots[0], iso(monday, '10:00'), 'müşteri ilk saati 10:00 görür');
+  assert.ok(slots.body.slots.every((x: string) => x < iso(monday, '17:31')), 'son randevu 17:30');
+  assert.equal((await system.appointment.findUniqueOrThrow({ where: { id: appt.id } })).status, 'BOOKED');
+
+  // Aynısını yeniden kaydetmek bir şey değiştirmez
+  assert.deepEqual((await req('PUT', '/panel/hours', { token: tok, body: { days: tenToSix } })).body, { changed: 0, canceled: 0, kept: 0 });
+
+  // Pazar aç (öğle arasıyla), salıyı kapat ve dışarıda kalan randevuyu iptal et: müşteriye haber gider
+  const days = [
+    { weekday: 2, isOpen: false, intervals: [{ startMin: 600, endMin: 1080 }] },
+    { weekday: 7, isOpen: true, intervals: [{ startMin: 660, endMin: 780 }, { startMin: 840, endMin: 1020 }] },
+  ];
+  const cancel = await req('PUT', '/panel/hours', { token: tok, body: { days, policy: 'CANCEL_AND_NOTIFY' } });
+  assert.deepEqual(cancel.body, { changed: 2, canceled: 1, kept: 0 });
+  assert.equal((await system.appointment.findUniqueOrThrow({ where: { id: appt.id } })).status, 'CANCELED');
+  assert.ok(await system.notificationJob.findFirst({ where: { appointmentId: appt.id, kind: 'CANCELED_BY_SHOP' } }), 'müşteriye iptal mesajı kuyrukta');
+  const after = await req('GET', `/panel/calendar?from=${monday}&days=1`, { token: tok });
+  assert.deepEqual(after.body.week.shop[1], { weekday: 2, state: 'CLOSED', intervals: [{ startMin: 600, endMin: 1080 }] }, 'kapalı günün saati saklanır');
+  assert.deepEqual(after.body.week.shop[6].intervals, [{ startMin: 660, endMin: 780 }, { startMin: 840, endMin: 1020 }]);
+  const log = await system.auditLog.findFirstOrThrow({ where: { shopId: H.id, action: 'hours.update' }, orderBy: { createdAt: 'desc' } });
+  assert.deepEqual((log.data as { canceled: number }).canceled, 1);
+});

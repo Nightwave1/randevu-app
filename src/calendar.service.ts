@@ -21,8 +21,8 @@ import { customersWithPush, pushJob } from './push.service';
 import { channelFor, rerouteJobs } from './channels';
 import type { MsgChannel } from './channels';
 import type { TenantDb, Tx } from './tenant';
-import { DEFAULT_OPEN, MIN, addDays, dayBounds, freeIntervals, generateSlots, isSlotBookable, isoWeekday, localDateOf, onWeekday, reopenRange } from './availability';
-import type { DayInput, SlotRules, WeeklyDay } from './availability';
+import { DEFAULT_OPEN, MIN, addDays, dayBounds, freeIntervals, generateSlots, isSlotBookable, isoWeekday, localDateOf, localToUtc, onWeekday, reopenRange } from './availability';
+import type { DayInput, MinuteInterval, SlotRules, WeeklyDay } from './availability';
 
 type Channel = Prisma.NotificationJobCreateManyInput['channel'];
 type JobKind = Prisma.NotificationJobCreateManyInput['kind'];
@@ -598,5 +598,108 @@ export async function setWeekdayOpen(
     });
     await publish(tx, shopId, { type: 'availability.changed', staffId: p.staffId, weekday: p.weekday, version: scheduleVersion });
     return { ok: true as const, canceled: canceled.length, kept: conflicts.length - canceled.length };
+  });
+}
+
+// ───────────────────────── dükkânın haftalık açılış / kapanış saatleri ─────────────────────────
+
+export interface WeekHoursInput {
+  weekday: number; // 1 = Pazartesi … 7 = Pazar
+  isOpen: boolean;
+  /** Gece yarısından dakika; öğle arası için birden çok aralık (en fazla 3). Kapalı günde de saklanır: açılınca geri gelir. */
+  intervals: MinuteInterval[];
+}
+
+/** Aralıklar sıralı, çakışmasız, [0, 1440] içinde; açık günde en az bir aralık. Hata: RangeError (API: 400). */
+export function validateWeekHours(days: WeekHoursInput[]): WeekHoursInput[] {
+  if (days.length === 0 || days.length > 7) throw new RangeError('1–7 gün gönderilmeli');
+  const seen = new Set<number>();
+  return days.map((d) => {
+    if (!Number.isInteger(d.weekday) || d.weekday < 1 || d.weekday > 7) throw new RangeError('INVALID_WEEKDAY');
+    if (seen.has(d.weekday)) throw new RangeError('Aynı gün iki kez gönderildi');
+    seen.add(d.weekday);
+    if (d.intervals.length > 3) throw new RangeError('Bir günde en fazla 3 çalışma aralığı olabilir');
+    const list = [...d.intervals].sort((a, b) => a.startMin - b.startMin);
+    list.forEach((i, k) => {
+      if (!Number.isInteger(i.startMin) || !Number.isInteger(i.endMin) || i.startMin < 0 || i.endMin > 1440 || i.startMin >= i.endMin) {
+        throw new RangeError('Açılış saati kapanıştan önce olmalı');
+      }
+      if (k > 0 && i.startMin < list[k - 1].endMin) throw new RangeError('Çalışma aralıkları üst üste binemez');
+    });
+    if (d.isOpen && list.length === 0) throw new RangeError('Açık günün en az bir çalışma aralığı olmalı');
+    return { weekday: d.weekday, isOpen: d.isOpen, intervals: list };
+  });
+}
+
+/** Randevunun yerel günündeki [başlangıç, bitiş) dakikası (bitiş ertesi güne taşarsa 1440'ı aşar). */
+function localMinutes(a: { startsAt: Date; endsAt: Date }, tz: string) {
+  const day = localDateOf(+a.startsAt, tz);
+  const start = (+a.startsAt - localToUtc(day, 0, tz)) / MIN;
+  return { startMin: start, endMin: start + (+a.endsAt - +a.startsAt) / MIN };
+}
+
+/**
+ * Dükkânın haftalık saatlerini (Pazartesi–Pazar, açık / kapalı, öğle arası) tek seferde kaydeder. Çalışanların
+ * kendi satırları dükkân saatiyle kesişir, onlara dokunulmaz. Yeni saatlerin dışında kalan ileriki randevular
+ * çakışmadır: REJECT ise liste döner (panel sorar), KEEP ise kalır, CANCEL_AND_NOTIFY ise iptal edilip müşteriye
+ * haber verilir. Müşteri sayfası yeni saatleri hemen gösterir.
+ */
+export async function setShopHours(db: TenantDb, p: { days: WeekHoursInput[]; policy: ConflictPolicy; actorId: string; now?: Date }) {
+  const days = validateWeekHours(p.days);
+  const shopId = db.shopId;
+  const now = p.now ?? new Date();
+  return db.run(async (tx) => {
+    const staffIds = await lockStaff(tx, shopId, null);
+    const shop = await tx.shop.findUniqueOrThrow({ where: { id: shopId } });
+    const tz = shop.timezone;
+    const current = await tx.workingDay.findMany({ where: { staffId: null }, include: { intervals: { orderBy: { startMin: 'asc' } } } });
+    const same = (a: MinuteInterval[], b: MinuteInterval[]) => a.length === b.length && a.every((x, i) => x.startMin === b[i].startMin && x.endMin === b[i].endMin);
+    const changed = days.filter((d) => {
+      const row = current.find((w) => w.weekday === d.weekday);
+      return !row || row.isOpen !== d.isOpen || !same(row.intervals, d.intervals);
+    });
+    if (changed.length === 0) return { ok: true as const, changed: 0, canceled: 0, kept: 0 };
+
+    // Çakışma: değişen günlere düşen ileriki aktif randevulardan yeni saatlere tam sığmayanlar
+    const future = await tx.appointment.findMany({
+      where: { staffId: { in: staffIds }, status: { notIn: [...NON_BLOCKING] }, startsAt: { gte: now } },
+      orderBy: { startsAt: 'asc' },
+      include: CONFLICT_NAMES,
+    });
+    const conflicts = future.filter((a) => {
+      const d = changed.find((c) => c.weekday === isoWeekday(localDateOf(+a.startsAt, tz)));
+      if (!d) return false;
+      if (!d.isOpen) return true;
+      const m = localMinutes(a, tz);
+      return !d.intervals.some((i) => i.startMin <= m.startMin && m.endMin <= i.endMin);
+    });
+    if (conflicts.length > 0 && p.policy === 'REJECT') return { ok: false as const, conflicts };
+
+    for (const d of changed) {
+      const row = current.find((w) => w.weekday === d.weekday);
+      const day = row
+        ? await tx.workingDay.update({ where: { id: row.id }, data: { isOpen: d.isOpen } })
+        : await tx.workingDay.create({ data: { shopId, staffId: null, weekday: d.weekday, isOpen: d.isOpen } });
+      await tx.workingInterval.deleteMany({ where: { workingDayId: day.id } });
+      if (d.intervals.length > 0) await tx.workingInterval.createMany({ data: d.intervals.map((i) => ({ shopId, workingDayId: day.id, ...i })) });
+    }
+
+    const canceled = p.policy === 'CANCEL_AND_NOTIFY' ? conflicts : [];
+    await cancelAppointments(tx, shop.notifyChannels, canceled);
+    const { scheduleVersion } = await bump(tx, shopId);
+    await audit(tx, {
+      shopId,
+      actorId: p.actorId,
+      action: 'hours.update',
+      entity: 'WorkingDay',
+      data: {
+        days: changed.map((d) => ({ weekday: d.weekday, isOpen: d.isOpen, intervals: d.intervals.map((i) => ({ startMin: i.startMin, endMin: i.endMin })) })),
+        policy: p.policy,
+        canceled: canceled.length,
+        kept: conflicts.length - canceled.length,
+      },
+    });
+    for (const d of changed) await publish(tx, shopId, { type: 'availability.changed', staffId: null, weekday: d.weekday, version: scheduleVersion });
+    return { ok: true as const, changed: changed.length, canceled: canceled.length, kept: conflicts.length - canceled.length };
   });
 }
