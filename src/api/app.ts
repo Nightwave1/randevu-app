@@ -21,7 +21,7 @@ export async function buildApp(d: Deps, opts: { logger?: boolean; corsOrigins?: 
   // whatsapp: API .env'deki WhatsApp ayarıyla mı başladı (müşteriye WhatsApp seçeneği gösterilebilir mi)
   f.get('/health', async () => ({
     ok: true,
-    features: ['web-push', 'push-only-1h', 'sms-usage', 'sms-list', 'sms-quota', 'whatsapp-choice', 'no-code', 'hours', 'walk-in', 'logo-location'],
+    features: ['web-push', 'push-only-1h', 'sms-usage', 'sms-list', 'sms-quota', 'whatsapp-choice', 'no-code', 'hours', 'walk-in', 'logo-location', 'overnight'],
     whatsapp: Boolean(d.whatsapp),
   }));
   await f.register(publicRoutes(d), { prefix: '/public' });
