@@ -2,7 +2,7 @@ import type { Booked, Shop } from '../api';
 import { dateTimeLong, downloadIcs, money } from '../format';
 import { PushCard } from '../PushCard';
 import { navigate } from '../router';
-import { CalendarIcon, CheckIcon, LocationCard } from '../ui';
+import { CalendarIcon, CheckIcon } from '../ui';
 
 export function DoneStep({ shop, booked, onNew }: { shop: Shop; booked: Booked; onNew: () => void }) {
   const staffName = shop.staff.find((m) => m.id === booked.staffId)?.name ?? '';
@@ -35,8 +35,13 @@ export function DoneStep({ shop, booked, onNew }: { shop: Shop; booked: Booked; 
           <dt>Ücret</dt>
           <dd>{money(booked.priceMinor, shop.currency)}</dd>
         </div>
+        {shop.address && (
+          <div>
+            <dt>Adres</dt>
+            <dd>{shop.address}</dd>
+          </div>
+        )}
       </dl>
-      <LocationCard shop={shop} map={false} />
       <PushCard manageToken={booked.manageToken} pushKey={shop.pushKey} pushOnly1h={shop.pushOnly1h} channel={booked.notifyChannel} />
       <div className="actions">
         <button

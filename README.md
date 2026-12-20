@@ -99,10 +99,10 @@ Her kart ayrı kaydedilir; değişiklik yokken "Kaydet" kapalıdır, "Geri al" k
   koordinat (`41.0082, 28.9784`) yapıştırılıp "Bul"a basılır; önizleme haritasında işaret doğruysa "Bu konumu kaydet".
   Telefonda "Bulunduğum yeri kullan" da olur (yalnızca https adreste ya da `localhost`'ta). Kısa bağlantıyı sunucu açar:
   yönlendirmeleri en çok 6 adım, yalnızca Google adreslerine izler (çerez onayı sayfası dahil), 6 saniyede vazgeçer,
-  kullanıcı başına dakikada 20 deneme. Müşteri sayfasında başlıkta konum düğmesi, hizmet listesinin altında küçük
-  harita, **Yol tarifi al** (telefonda Google Haritalar uygulaması açılır) ve **Haritada aç** (berberin bağlantısı
-  varsa dükkânın Google sayfası); randevu onayında ve randevu sayfasında da. Konum yoksa adres varsa adresle aranır.
-  Google'ın bağlantı biçimleri (Maps URLs) ve gömülü harita API anahtarı istemez.
+  kullanıcı başına dakikada 20 deneme. Müşteri sayfasında yalnızca başlığın sağ üstünde konum simgesi çıkar: yol
+  tarifini açar (telefonda Google Haritalar uygulaması). Konum yoksa adres varsa adresle aranır. Adres başlıkta yazmaz;
+  4. adımda (onay), randevu alındı ekranında ve randevu sayfasında yazar. Google'ın bağlantı biçimleri (Maps URLs)
+  API anahtarı istemez; paneldeki önizleme haritası da anahtarsızdır.
 - **Müşteri bağlantısı ve QR:** `PUBLIC_URL/<adres>` bağlantısı (Kopyala, Paylaş, Aç). QR kodu kısa kodu gösterir
   (`/q/<kod>`), bu yüzden adres değişse de basılı QR çalışır. QR'ı PNG (1024 px) ya da SVG olarak indir;
   "Masa kartı yazdır" A5 kart basar (dükkân adı, QR, bağlantı, telefon). `PUBLIC_URL` `localhost` ise ekranda

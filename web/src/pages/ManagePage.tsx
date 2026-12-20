@@ -5,7 +5,7 @@ import { dateTimeLong, downloadIcs, money } from '../format';
 import { PushCard } from '../PushCard';
 import { linkProps } from '../router';
 import { forgetAppointment } from '../storage';
-import { CalendarIcon, LocationCard, Loading, Notice, Page, ScissorsIcon, ShopHeader } from '../ui';
+import { CalendarIcon, Loading, Notice, Page, ScissorsIcon, ShopHeader } from '../ui';
 
 const STATUS: Record<AppointmentStatus, { label: string; tone: 'ok' | 'info' | 'muted' | 'bad' }> = {
   BOOKED: { label: 'Onaylandı', tone: 'ok' },
@@ -114,6 +114,12 @@ export function ManagePage({ token }: { token: string }) {
             <dt>Ücret</dt>
             <dd>{money(a.priceMinor, a.shop.currency)}</dd>
           </div>
+          {a.shop.address && (
+            <div>
+              <dt>Adres</dt>
+              <dd>{a.shop.address}</dd>
+            </div>
+          )}
           {active && a.cancellable && a.messages.whatsapp && (
             <div>
               <dt>Mesajlar</dt>
@@ -131,9 +137,6 @@ export function ManagePage({ token }: { token: string }) {
             </div>
           )}
         </dl>
-
-        {active && <LocationCard shop={a.shop} />}
-        {!active && a.shop.address && <p className="muted">{a.shop.address}</p>}
 
         {channelNote && (
           <Notice tone="info" onClose={() => setChannelNote(null)}>

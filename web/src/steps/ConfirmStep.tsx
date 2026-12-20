@@ -79,6 +79,12 @@ export function ConfirmStep(p: {
               {money(service.priceMinor, shop.currency)} <span className="muted">· ödeme dükkânda</span>
             </dd>
           </div>
+          {shop.address && (
+            <div>
+              <dt>Adres</dt>
+              <dd>{shop.address}</dd>
+            </div>
+          )}
           <div>
             <dt>Sen</dt>
             <dd>

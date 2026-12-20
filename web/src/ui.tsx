@@ -106,7 +106,6 @@ export function ShopHeader({ shop, step, onBack }: { shop: Pick<Shop, 'name' | '
         </div>
         <div className="shop-meta">
           <h1>{shop.name}</h1>
-          {shop.address && <span>{shop.address}</span>}
         </div>
         {links && (
           <a className="icon-btn" href={links.directions} target="_blank" rel="noopener noreferrer" aria-label="Yol tarifi al (Google Haritalar)">
@@ -132,37 +131,6 @@ export function ShopHeader({ shop, step, onBack }: { shop: Pick<Shop, 'name' | '
         </div>
       )}
     </header>
-  );
-}
-
-/** Dükkânın yeri: küçük Google haritası, adres, "Yol tarifi al" ve "Haritada aç". Konum da adres de yoksa görünmez. */
-export function LocationCard({ shop, map = true }: { shop: Pick<Shop, 'name' | 'address'> & { location: Shop['location'] }; map?: boolean }) {
-  const links = mapsLinks(shop.location, shop.address);
-  if (!links) return null;
-  return (
-    <section className="loc-card" aria-label="Dükkânın konumu">
-      {map && links.embed && (
-        <div className="loc-map">
-          <iframe src={links.embed} title={`${shop.name} haritada`} loading="lazy" referrerPolicy="no-referrer-when-downgrade" />
-        </div>
-      )}
-      <div className="loc-body">
-        {shop.address && (
-          <p className="loc-address">
-            <PinIcon />
-            <span>{shop.address}</span>
-          </p>
-        )}
-        <div className="loc-actions">
-          <a className="btn btn-small" href={links.directions} target="_blank" rel="noopener noreferrer">
-            Yol tarifi al
-          </a>
-          <a className="btn btn-small btn-secondary" href={links.open} target="_blank" rel="noopener noreferrer">
-            Haritada aç
-          </a>
-        </div>
-      </div>
-    </section>
   );
 }
 
