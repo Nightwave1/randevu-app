@@ -4,7 +4,7 @@ import { timeOf } from '../format';
 import type { Booked, Shop } from '../api';
 import { setLastShop, clearSession, getSession, saveAppointment, setSession } from '../storage';
 import type { CustomerSession } from '../storage';
-import { Loading, Notice, Page, ScissorsIcon, ShopHeader } from '../ui';
+import { LocationCard, Loading, Notice, Page, ScissorsIcon, ShopHeader } from '../ui';
 import { ConfirmStep } from '../steps/ConfirmStep';
 import { DoneStep } from '../steps/DoneStep';
 import { ServiceStep } from '../steps/ServiceStep';
@@ -85,6 +85,7 @@ export function ShopPage({ slug }: { slug: string }) {
               Dükkânı ara
             </a>
           )}
+          <LocationCard shop={shop} />
         </div>
       </Page>
     );

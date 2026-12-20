@@ -114,7 +114,11 @@ model Shop {
   name               String
   phone              String?
   address            String?
-  logoUrl            String?
+  logoUrl            String? // panelden yüklenen logo: /public/logos/<ShopLogo.id> (src/logo.ts)
+  // Haritadaki yer (Google Haritalar): müşteri sayfasında harita ve "Yol tarifi al". İkisi birlikte dolu ya da boş.
+  latitude           Float?
+  longitude          Float?
+  mapsUrl            String? // berberin yapıştırdığı Google Haritalar bağlantısı (https, en çok 500 karakter)
   timezone           String                @default("Europe/Istanbul")
   currency           String                @default("TRY")
   slotStepMin        Int                   @default(15) // müşteriye gösterilen saat ızgarası (dk)
@@ -146,6 +150,21 @@ model Shop {
   subscription     Subscription?
   payments         Payment[]
   auditLogs        AuditLog[]
+  logo             ShopLogo?
+}
+
+// Dükkân logosu (panelden yüklenir; tarayıcıda en çok 512 piksele küçültülür). Veritabanında durur, dosya sunucusu
+// gerekmez. Yalnızca PNG, JPEG, WebP (SVG yok); en çok 512 KB. Her yüklemede yeni id → adres değişir, önbellek yenilenir.
+model ShopLogo {
+  id        String   @id @default(uuid()) @db.Uuid
+  shopId    String   @unique @db.Uuid
+  mime      String
+  bytes     Bytes
+  width     Int
+  height    Int
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
 }
 
 // Slug değişince eski adres buraya düşer ve yeni adrese 301 ile yönlenir.

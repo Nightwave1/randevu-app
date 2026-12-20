@@ -9,7 +9,7 @@ export function BoardHeader({ shop, subtitle, now, conn, children }: { shop: Boa
   return (
     <header className="b-head">
       <div className="b-brand">
-        <div className="b-logo" aria-hidden="true">
+        <div className={`b-logo${shop.logoUrl ? ' has-img' : ''}`} aria-hidden="true">
           {shop.logoUrl ? <img src={shop.logoUrl} alt="" /> : <ScissorsIcon size={22} />}
         </div>
         <div className="b-brand-text">

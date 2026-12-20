@@ -1,5 +1,5 @@
 /**
- * Berber paneli: dükkân ayarları. Bilgiler (ad, telefon, adres), müşteri bağlantısı (adres / slug), randevu kuralları
+ * Berber paneli: dükkân ayarları. Bilgiler (ad, telefon, adres, haritadaki yer; logo src/logo.ts'te), müşteri bağlantısı (adres / slug), randevu kuralları
  * (en erken, en geç, saat aralığı) ve bildirim kanalı. Kiracı bağlamında (RLS) çalışır; dükkân kayıtları ve eski
  * adresler herkese okunur olduğu için adresin başka dükkânda kullanılıp kullanılmadığı buradan görülebilir.
  *
@@ -17,6 +17,7 @@ import { inOrder } from './tenant';
 import { rerouteJobs } from './channels';
 import type { TenantDb } from './tenant';
 import { addDays, localDateOf, localToUtc } from './availability';
+import { checkLocation } from './maps';
 
 export const CHANNELS = ['SMS', 'WHATSAPP'] as const;
 export const SLOT_STEPS = [5, 10, 15, 20, 30, 60] as const;
@@ -31,6 +32,8 @@ export interface SettingsPatch {
   slotStepMin?: number;
   notifyChannels?: Channel[];
   pushOnlyReminder1h?: boolean;
+  /** Google Haritalar konumu; null kaldırır */
+  location?: { latitude: number; longitude: number; mapsUrl?: string | null } | null;
 }
 
 /** Platformda hangi kanalların gerçekten bağlı olduğu (.env): dükkân tercih etse de bağlı değilse SMS'e düşer. */
@@ -52,6 +55,10 @@ const SELECT = {
   shortCode: true,
   phone: true,
   address: true,
+  logoUrl: true,
+  latitude: true,
+  longitude: true,
+  mapsUrl: true,
   timezone: true,
   currency: true,
   isPublished: true,
@@ -111,6 +118,10 @@ export async function updateSettings(db: TenantDb, patch: SettingsPatch, actorId
   const data: Prisma.ShopUpdateInput = {};
   if (patch.name !== undefined) data.name = patch.name.trim();
   if (patch.address !== undefined) data.address = patch.address?.trim() || null;
+  if (patch.location !== undefined) {
+    const loc = patch.location ? checkLocation(patch.location) : { latitude: null, longitude: null, mapsUrl: null };
+    Object.assign(data, loc);
+  }
   if (patch.phone !== undefined) {
     if (patch.phone === null || patch.phone.trim() === '') data.phone = null;
     else {

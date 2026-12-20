@@ -14,6 +14,13 @@ export interface StaffMember {
   serviceIds: string[];
 }
 
+export interface ShopLocation {
+  latitude: number;
+  longitude: number;
+  /** Berberin verdiği Google Haritalar bağlantısı (dükkânın Google'daki sayfası) */
+  mapsUrl: string | null;
+}
+
 export interface Shop {
   id: string;
   slug: string;
@@ -21,6 +28,8 @@ export interface Shop {
   phone: string | null;
   address: string | null;
   logoUrl: string | null;
+  /** Haritadaki yer (Google Haritalar); yoksa adresle aranır */
+  location: ShopLocation | null;
   timezone: string;
   currency: string;
   today: string;
@@ -73,7 +82,7 @@ export interface ManagedAppointment {
   serviceName: string;
   priceMinor: number;
   staffName: string;
-  shop: { name: string; slug: string; timezone: string; currency: string; phone: string | null; address: string | null };
+  shop: { name: string; slug: string; timezone: string; currency: string; phone: string | null; address: string | null; logoUrl: string | null; location: ShopLocation | null };
   cancellable: boolean;
   pushKey: string | null;
   pushOnly1h: boolean;

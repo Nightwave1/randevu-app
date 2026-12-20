@@ -21,7 +21,7 @@ DO $rls$
 DECLARE t text;
 BEGIN
   FOREACH t IN ARRAY ARRAY[
-    'User', 'Device', 'Staff', 'Service', 'StaffService', 'Customer', 'PushSubscription',
+    'User', 'Device', 'Staff', 'Service', 'StaffService', 'Customer', 'PushSubscription', 'ShopLogo',
     'WorkingDay', 'WorkingInterval', 'TimeBlock', 'Appointment', 'NotificationJob', 'AuditLog'
   ] LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);

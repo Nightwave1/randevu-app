@@ -18,7 +18,9 @@
  *  POST  /panel/staff · PATCH/DELETE /panel/staff/:id · PUT /panel/staff/order              (yalnızca dükkân sahibi)
  *  PUT   /panel/staff/:id/account · DELETE /panel/staff/:id/account   çalışanın panel girişi (yalnızca dükkân sahibi)
  *  GET   /panel/settings                      dükkân ayarları, bağlantılar, mesaj örneği
- *  PATCH /panel/settings                      ad, telefon, adres, randevu kuralları, bildirim kanalı (yalnızca dükkân sahibi)
+ *  PATCH /panel/settings                      ad, telefon, adres, konum, randevu kuralları, bildirim kanalı (yalnızca dükkân sahibi)
+ *  PUT   /panel/settings/logo · DELETE         logo yükle (gövde: PNG / JPEG / WebP, en çok 512 KB) / kaldır (yalnızca dükkân sahibi)
+ *  POST  /panel/settings/location/resolve      Google Haritalar bağlantısı ya da koordinat → konum (kaydetmez) (yalnızca dükkân sahibi)
  *  GET   /panel/settings/slug-check?slug      yeni adres uygun mu                  (yalnızca dükkân sahibi)
  *  PUT   /panel/settings/slug                 müşteri adresini değiştir; eski adres yönlendirir (yalnızca dükkân sahibi)
  */
@@ -39,6 +41,8 @@ import { endOf } from '../../admin/billing';
 import { nowOf, requireStaff } from '../context';
 import type { Deps } from '../context';
 import { shopSmsQuota, smsLevel, smsUsedForShop } from '../../sms-quota';
+import { LOGO_MAX_BYTES, LOGO_MIME, removeLogo, saveLogo } from '../../logo';
+import { MAPS_URL_MAX, resolveMapsInput } from '../../maps';
 
 const Day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'YYYY-AA-GG biçiminde olmalı');
 const When = z.iso.datetime({ offset: true }).transform((v) => new Date(v));
@@ -390,11 +394,41 @@ export function panelRoutes(d: Deps) {
           bookingHorizonDays: z.number().int().min(1).max(365),
           slotStepMin: z.number().int().refine((v) => (SLOT_STEPS as readonly number[]).includes(v), `Saat aralığı ${SLOT_STEPS.join(', ')} dakikadan biri olmalı`),
           notifyChannels: z.array(z.enum(CHANNELS)).min(1).max(CHANNELS.length),
+          location: z
+            .object({ latitude: z.number().min(-90).max(90), longitude: z.number().min(-180).max(180), mapsUrl: z.string().max(MAPS_URL_MAX).nullable().optional() })
+            .nullable(),
         })
         .partial()
         .parse(req.body);
       await updateSettings(db, body, claims.sub);
       return settingsOf(db);
+    });
+
+    // Logo: gövde resmin kendisi (Content-Type image/png | image/jpeg | image/webp), en çok 512 KB
+    f.addContentTypeParser(LOGO_MIME as unknown as string[], { parseAs: 'buffer', bodyLimit: LOGO_MAX_BYTES + 1024 }, (_req, body, done) => done(null, body));
+    f.put('/panel/settings/logo', { bodyLimit: LOGO_MAX_BYTES + 1024 }, async (req) => {
+      const { claims, db } = await requireStaff(d, req, ['OWNER']);
+      const type = String(req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+      if (!Buffer.isBuffer(req.body)) throw new HttpError(415, 'LOGO_UNSUPPORTED');
+      await saveLogo(db, { bytes: new Uint8Array(req.body), declaredType: type, actorId: claims.sub });
+      return settingsOf(db);
+    });
+    f.delete('/panel/settings/logo', async (req) => {
+      const { claims, db } = await requireStaff(d, req, ['OWNER']);
+      await removeLogo(db, claims.sub);
+      return settingsOf(db);
+    });
+
+    // Google Haritalar bağlantısı ya da koordinattan konum (kaydetmez; berber önizleyip kaydeder).
+    // Kısa bağlantılar (maps.app.goo.gl) için sunucu Google'a gider: kullanıcı başına dakikada 20.
+    const resolves = new Limiter(20, 60_000);
+    f.post('/panel/settings/location/resolve', async (req) => {
+      const { claims } = await requireStaff(d, req, ['OWNER']);
+      const body = z.object({ input: z.string().trim().min(3).max(2000) }).parse(req.body);
+      const wait = resolves.check(claims.sub);
+      if (wait) throw new HttpError(429, 'TOO_MANY_REQUESTS', { retryAfterSec: wait });
+      resolves.hit(claims.sub);
+      return resolveMapsInput(body.input, d.mapsFetch);
     });
 
     f.get('/panel/settings/slug-check', async (req) => {

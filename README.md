@@ -90,6 +90,19 @@ Her kart ayrı kaydedilir; değişiklik yokken "Kaydet" kapalıdır, "Geri al" k
 
 - **Dükkân bilgileri:** ad (müşteri sayfası ve SMS'ler), telefon (cep, sabit hat, 444'lü ya da `+` ile yabancı numara;
   `+90…` olarak saklanır, geçersizse `INVALID_PHONE`), adres. Üst menüdeki dükkân adı hemen değişir.
+- **Logo:** "Logo yükle" ile resim seçilir; tarayıcı en çok 512 piksele küçültüp WebP'ye çevirir (desteklemezse PNG,
+  büyükse JPEG). Sunucu dosyanın gerçekten PNG / JPEG / WebP olduğunu ilk baytlarından denetler (SVG ve GIF kabul
+  edilmez, en çok 512 KB) ve veritabanında saklar (`ShopLogo`; dosya sunucusu gerekmez). Adresi `/public/logos/<id>`,
+  her yüklemede değişir (tarayıcı önbelleği eski logoyu göstermez). Logo müşteri sayfasının ve randevu sayfasının
+  başında, sıra ekranında (tablet ve TV) ve masa kartında görünür; kırpılmaz, beyaz zeminde sığdırılır.
+- **Konum (Google Haritalar):** Google Haritalar paylaşım bağlantısı (`maps.app.goo.gl/…`), uzun bağlantı ya da
+  koordinat (`41.0082, 28.9784`) yapıştırılıp "Bul"a basılır; önizleme haritasında işaret doğruysa "Bu konumu kaydet".
+  Telefonda "Bulunduğum yeri kullan" da olur (yalnızca https adreste ya da `localhost`'ta). Kısa bağlantıyı sunucu açar:
+  yönlendirmeleri en çok 6 adım, yalnızca Google adreslerine izler (çerez onayı sayfası dahil), 6 saniyede vazgeçer,
+  kullanıcı başına dakikada 20 deneme. Müşteri sayfasında başlıkta konum düğmesi, hizmet listesinin altında küçük
+  harita, **Yol tarifi al** (telefonda Google Haritalar uygulaması açılır) ve **Haritada aç** (berberin bağlantısı
+  varsa dükkânın Google sayfası); randevu onayında ve randevu sayfasında da. Konum yoksa adres varsa adresle aranır.
+  Google'ın bağlantı biçimleri (Maps URLs) ve gömülü harita API anahtarı istemez.
 - **Müşteri bağlantısı ve QR:** `PUBLIC_URL/<adres>` bağlantısı (Kopyala, Paylaş, Aç). QR kodu kısa kodu gösterir
   (`/q/<kod>`), bu yüzden adres değişse de basılı QR çalışır. QR'ı PNG (1024 px) ya da SVG olarak indir;
   "Masa kartı yazdır" A5 kart basar (dükkân adı, QR, bağlantı, telefon). `PUBLIC_URL` `localhost` ise ekranda
@@ -385,6 +398,7 @@ Müşteri (PWA), ön ek `/public`:
 | GET | `/public/shops/:slug/slots?date=YYYY-AA-GG&serviceId=…&staffId=…` | Boş saatler; `staffId` yoksa "fark etmez" |
 | GET | `/public/shops/:slug/days?from=YYYY-AA-GG&count=14&serviceId=…&staffId=…` | Gün şeridi: her gün `OPEN` / `FULL` / `CLOSED` ve boş saat sayısı |
 | GET | `/public/shops/:slug/manifest.webmanifest` | Dükkâna özel ana ekran manifesti |
+| GET | `/public/logos/:id` | Dükkân logosu (bir yıl önbellekte tutulabilir; adres her yüklemede değişir) |
 | GET | `/public/q/:shortCode` | QR kısa kodundan dükkânın güncel slug'ı |
 | GET | `/public/shops/:slug/stream` | Boş saatler değişince haber (SSE) |
 | POST | `/public/shops/:slug/customer` `{ name, phone, channel? }` | Kod kapalıyken: ad ve telefonla müşteri belirteci (kod gitmez). Kod açıksa `409 VERIFICATION_REQUIRED` |
@@ -423,7 +437,9 @@ Berber paneli:
 | POST / PATCH / DELETE | `/panel/staff`, `/panel/staff/:id` `{ name, color, isActive, serviceIds, policy? }` | Yalnızca sahip (pasife alırken `policy`: `REJECT` → 409 ve randevu listesi, `CANCEL_AND_NOTIFY`) |
 | PUT / DELETE | `/panel/staff/:id/account` `{ email }` | Yalnızca sahip: çalışanın panel girişi (geçici şifre döner) / kapat |
 | GET | `/panel/settings` | Sahip, çalışan: dükkân bilgileri, kurallar, kanal, eski adresler, kanal durumu, mesaj önizlemesi |
-| PATCH | `/panel/settings` `{ name?, phone?, address?, bookingLeadMin?, bookingHorizonDays?, slotStepMin?, notifyChannels?, pushOnlyReminder1h? }` | Yalnızca sahip |
+| PATCH | `/panel/settings` `{ name?, phone?, address?, location?: { latitude, longitude, mapsUrl? } \| null, bookingLeadMin?, bookingHorizonDays?, slotStepMin?, notifyChannels?, pushOnlyReminder1h? }` | Yalnızca sahip (`INVALID_LOCATION`, `MAPS_LINK_INVALID`) |
+| PUT / DELETE | `/panel/settings/logo` (gövde: resmin kendisi, `Content-Type: image/png \| image/jpeg \| image/webp`) | Yalnızca sahip: logo yükle / kaldır (`LOGO_UNSUPPORTED`, `LOGO_TOO_LARGE`, `LOGO_DIMENSIONS`) |
+| POST | `/panel/settings/location/resolve` `{ input }` | Yalnızca sahip: bağlantı ya da koordinat → `{ latitude, longitude, mapsUrl, name }`, kaydetmez (`MAPS_LINK_INVALID`, `LOCATION_NOT_FOUND`, `MAPS_LINK_UNREACHABLE`) |
 | GET | `/panel/settings/slug-check?slug=` | Yalnızca sahip: `{ ok, problem?, suggestion?, ownAlias? }` |
 | PUT | `/panel/settings/slug` `{ slug }` | Yalnızca sahip: eski adres yönlendirmeye geçer (`SLUG_TAKEN`, `INVALID_SLUG`) |
 
@@ -496,6 +512,7 @@ ikinci kez çalıştırılırsa bir şey değiştirmez).
 | `src/walkin.service.ts` | Tezgâh: kapıdan gelen müşteri, boş koltuğa alma, koltuk ekleme |
 | `src/catalog.service.ts` | Hizmetler, fiyatlar, çalışanlar, panel girişi, şifre değiştirme |
 | `src/settings.service.ts` | Dükkân ayarları, randevu kuralları, bildirim kanalı, adres değiştirme |
+| `src/logo.ts`, `src/maps.ts` | Logo (tür ve ölçü denetimi, saklama), Google Haritalar bağlantısından konum |
 | `src/push.service.ts`, `src/notify/push.ts` | Bildirim (Web Push): abonelik ve kuyruk; şifreli gönderim, izinli push sunucuları |
 | `web/src/push.ts`, `web/src/PushCard.tsx`, `web/public/sw.js` | Müşteri sayfasında "Bildirimleri aç", bildirimi gösteren service worker |
 | `scripts/vapid.ts` | Bildirim anahtarları (`npm run vapid -- --env`) |
@@ -544,6 +561,8 @@ npm run test:whatsapp # 8 kanal seçimi testi (kod WhatsApp'tan ve hakka sayılm
                      #   dükkânı, onayda / randevu sayfasında kanal değişince bekleyen mesajlar, dükkân ayarı, iptal, sayaç)
 npm run test:kodsuz  # 6 kodsuz randevu testi (kod kapalıyken kod yolu kapalı, ad ve telefonla randevu, isim kuralı,
                      #   en fazla 3 bekleyen randevu, adres başına sınır, kod açılınca kodsuz oturum reddedilir)
+npm run test:konum   # 6 logo ve konum testi (resim türü / ölçüsü, bağlantı okuma, logo yükle / değiştir / kaldır,
+                     #   RLS, kısa bağlantı ve çerez onayı, Google dışı reddedilir, konum kaydet / kaldır)
 ```
 
-`test:e2e`, `test:api`, `test:board`, `test:calendar`, `test:worker`, `test:admin`, `test:catalog`, `test:settings`, `test:push`, `test:whatsapp` ve `test:kodsuz` için `APP_DATABASE_URL` ve `SYSTEM_DATABASE_URL` test veritabanını göstermelidir.
+`test:e2e`, `test:api`, `test:board`, `test:calendar`, `test:worker`, `test:admin`, `test:catalog`, `test:settings`, `test:push`, `test:whatsapp`, `test:kodsuz` ve `test:konum` için `APP_DATABASE_URL` ve `SYSTEM_DATABASE_URL` test veritabanını göstermelidir.

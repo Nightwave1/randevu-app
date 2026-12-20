@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { encode, renderSVG } from 'uqr';
 import { ApiError, errorText } from '../api';
 import { prettyPhone } from '../format';
-import { changeSlug, checkSlug, getSettings, panelErrorText, updateSettings } from './api';
-import type { Me, Settings, SettingsPatch } from './api';
+import { changeSlug, checkSlug, deleteLogo, getSettings, panelErrorText, resolveLocation, updateSettings, uploadLogo } from './api';
+import type { Me, ResolvedLocation, Settings, SettingsPatch } from './api';
 
 const fail = (e: unknown) => panelErrorText(e, errorText);
 
@@ -76,6 +76,7 @@ export function SettingsScreen({ token, me, onChanged, onUnauthorized }: { token
       <div className="p-settings">
         <div className="p-col">
           <InfoCard key={`i-${s.shop.name}-${s.shop.phone}-${s.shop.address}`} token={token} s={s} readOnly={!isOwner} onSaved={saved} />
+          <LocationCard key={`l-${s.shop.latitude}-${s.shop.longitude}-${s.shop.mapsUrl}`} token={token} s={s} readOnly={!isOwner} onSaved={saved} />
           <RulesCard
             key={`r-${s.shop.bookingLeadMin}-${s.shop.bookingHorizonDays}-${s.shop.slotStepMin}`}
             token={token}
@@ -87,6 +88,7 @@ export function SettingsScreen({ token, me, onChanged, onUnauthorized }: { token
         </div>
         <div className="p-col">
           <LinkCard token={token} s={s} readOnly={!isOwner} onSaved={saved} say={say} />
+          <LogoCard token={token} s={s} readOnly={!isOwner} onSaved={saved} />
         </div>
       </div>
       {toast && (
@@ -221,6 +223,325 @@ function InfoCard({ token, s, readOnly, onSaved }: CardProps) {
         </label>
         <SaveRow dirty={dirty} busy={busy} valid={valid} error={error} readOnly={readOnly} onReset={() => setF(init)} />
       </form>
+    </section>
+  );
+}
+
+// ───────────────────────── logo ─────────────────────────
+
+const LOGO_SIDE = 512;
+const LOGO_MAX = 500 * 1024;
+
+/** Seçilen resmi tarayıcıda en çok 512 piksele küçültür ve yeniden kodlar (WebP; desteklenmezse PNG, büyükse JPEG). */
+async function shrinkImage(file: File): Promise<Blob> {
+  if (file.size > 25 * 1024 * 1024) throw new Error('Resim çok büyük (en çok 25 MB). Daha küçük bir resim seç.');
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    try {
+      await img.decode();
+    } catch {
+      throw new Error('Bu resim açılamadı. PNG, JPG ya da WebP bir resim seç.');
+    }
+    const w0 = img.naturalWidth || LOGO_SIDE;
+    const h0 = img.naturalHeight || LOGO_SIDE;
+    if (w0 < 16 || h0 < 16) throw new Error('Resim çok küçük (en az 16 piksel olmalı).');
+    const encode = (canvas: HTMLCanvasElement, type: string, q?: number) => new Promise<Blob | null>((ok) => canvas.toBlob(ok, type, q));
+    for (let side = LOGO_SIDE; side >= 128; side = Math.round(side * 0.75)) {
+      const k = Math.min(1, side / Math.max(w0, h0));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(16, Math.round(w0 * k));
+      canvas.height = Math.max(16, Math.round(h0 * k));
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Tarayıcı resmi işleyemedi.');
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const webp = await encode(canvas, 'image/webp', 0.9);
+      const best = webp && webp.type === 'image/webp' ? webp : await encode(canvas, 'image/png');
+      if (best && best.size <= LOGO_MAX) return best;
+      // Fotoğraf gibi büyük resim: JPEG (saydamlık beyaz olur)
+      ctx.globalCompositeOperation = 'destination-over';
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      const jpeg = await encode(canvas, 'image/jpeg', 0.86);
+      if (jpeg && jpeg.size <= LOGO_MAX) return jpeg;
+    }
+    throw new Error('Resim küçültülemedi. Daha sade bir resim seç.');
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function LogoCard({ token, s, readOnly, onSaved }: CardProps) {
+  const [busy, setBusy] = useState<'up' | 'del' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const logo = s.shop.logoUrl;
+
+  const pick = async (file: File) => {
+    setBusy('up');
+    setError(null);
+    try {
+      const image = await shrinkImage(file);
+      onSaved(await uploadLogo(token, image), 'Logo kaydedildi. Müşteri sayfasında, sıra ekranında ve masa kartında görünür.');
+    } catch (e) {
+      setError(e instanceof ApiError ? fail(e) : e instanceof Error ? e.message : fail(e));
+    } finally {
+      setBusy(null);
+      if (input.current) input.current.value = '';
+    }
+  };
+  const remove = async () => {
+    setBusy('del');
+    setError(null);
+    try {
+      onSaved(await deleteLogo(token), 'Logo kaldırıldı.');
+      setConfirm(false);
+    } catch (e) {
+      setError(fail(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <section className="p-card p-set-card" aria-labelledby="set-logo">
+      <h2 id="set-logo">Logo</h2>
+      <div className="p-logo-row">
+        <div className={`p-logo-preview${logo ? ' has-img' : ''}`}>
+          {logo ? <img src={logo} alt={`${s.shop.name} logosu`} /> : <span>Logo yok</span>}
+        </div>
+        <div className="p-logo-side">
+          <p className="p-muted">
+            Müşteri sayfasının başında, randevu sayfasında, sıra ekranında (tablet ve TV) ve masa kartında görünür. Kare ya da yatay bir resim seç; 512 piksele
+            küçültülür.
+          </p>
+          {!readOnly && (
+            <div className="p-btn-row">
+              <button type="button" className="p-btn p-btn-dark" disabled={busy !== null} onClick={() => input.current?.click()}>
+                {busy === 'up' ? 'Yükleniyor…' : logo ? 'Logoyu değiştir' : 'Logo yükle'}
+              </button>
+              {logo &&
+                (confirm ? (
+                  <button type="button" className="p-btn p-btn-danger" disabled={busy !== null} onClick={() => void remove()}>
+                    {busy === 'del' ? 'Kaldırılıyor…' : 'Evet, kaldır'}
+                  </button>
+                ) : (
+                  <button type="button" className="p-btn p-btn-secondary" disabled={busy !== null} onClick={() => setConfirm(true)}>
+                    Kaldır
+                  </button>
+                ))}
+              <input
+                ref={input}
+                type="file"
+                accept="image/*"
+                hidden
+                aria-label="Logo resmi"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void pick(f);
+                }}
+              />
+            </div>
+          )}
+        </div>
+      </div>
+      {error && (
+        <p className="p-error" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+// ───────────────────────── konum (Google Haritalar) ─────────────────────────
+
+const embedUrl = (lat: number, lng: number) => `https://maps.google.com/maps?q=${lat},${lng}&z=16&hl=tr&output=embed`;
+const openUrl = (lat: number, lng: number, mapsUrl: string | null) => mapsUrl ?? `https://www.google.com/maps/search/?api=1&query=${lat}%2C${lng}`;
+
+function LocationCard({ token, s, readOnly, onSaved }: CardProps) {
+  const saved = s.shop.latitude !== null && s.shop.longitude !== null ? { latitude: s.shop.latitude, longitude: s.shop.longitude, mapsUrl: s.shop.mapsUrl } : null;
+  const [text, setText] = useState('');
+  const [found, setFound] = useState<(ResolvedLocation & { from: 'link' | 'gps' }) | null>(null);
+  const [busy, setBusy] = useState<'find' | 'gps' | 'save' | 'del' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [confirmDel, setConfirmDel] = useState(false);
+  const secure = typeof window !== 'undefined' && window.isSecureContext && 'geolocation' in navigator;
+
+  const find = async () => {
+    if (text.trim().length < 3) return setError('Google Haritalar bağlantısını ya da koordinatları yapıştır.');
+    setBusy('find');
+    setError(null);
+    setFound(null);
+    try {
+      setFound({ ...(await resolveLocation(token, text.trim())), from: 'link' });
+    } catch (e) {
+      setError(fail(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const here = () => {
+    setBusy('gps');
+    setError(null);
+    setFound(null);
+    navigator.geolocation.getCurrentPosition(
+      (p) => {
+        setBusy(null);
+        const r6 = (v: number) => Math.round(v * 1e6) / 1e6;
+        setFound({ latitude: r6(p.coords.latitude), longitude: r6(p.coords.longitude), mapsUrl: null, name: null, from: 'gps' });
+        if (p.coords.accuracy > 150) setError(`Konum yaklaşık ${Math.round(p.coords.accuracy)} metre sapmalı olabilir; haritada kontrol et.`);
+      },
+      (err) => {
+        setBusy(null);
+        setError(
+          err.code === err.PERMISSION_DENIED
+            ? 'Konum izni verilmedi. Tarayıcının adres çubuğundaki konum simgesinden izin ver ya da Google Haritalar bağlantısını yapıştır.'
+            : 'Konum alınamadı. Google Haritalar bağlantısını yapıştırabilirsin.',
+        );
+      },
+      { enableHighAccuracy: true, timeout: 15_000, maximumAge: 0 },
+    );
+  };
+  const save = async () => {
+    if (!found) return;
+    setBusy('save');
+    setError(null);
+    try {
+      onSaved(
+        await updateSettings(token, { location: { latitude: found.latitude, longitude: found.longitude, mapsUrl: found.mapsUrl } }),
+        'Konum kaydedildi. Müşteri sayfasında harita ve "Yol tarifi al" görünür.',
+      );
+    } catch (e) {
+      setError(fail(e));
+      setBusy(null);
+    }
+  };
+  const remove = async () => {
+    setBusy('del');
+    setError(null);
+    try {
+      onSaved(await updateSettings(token, { location: null }), 'Konum kaldırıldı.');
+    } catch (e) {
+      setError(fail(e));
+      setBusy(null);
+    }
+  };
+
+  const shown = found ?? saved;
+  return (
+    <section className="p-card p-set-card" aria-labelledby="set-loc">
+      <h2 id="set-loc">Konum (Google Haritalar)</h2>
+      <p className="p-muted">Müşteri sayfasında dükkânın haritası, "Yol tarifi al" ve "Haritada aç" düğmeleri çıkar; telefonda Google Haritalar açılır.</p>
+
+      {shown ? (
+        <div className={`p-map${found ? ' p-map-new' : ''}`}>
+          <iframe src={embedUrl(shown.latitude, shown.longitude)} title="Dükkânın haritadaki yeri" loading="lazy" referrerPolicy="no-referrer-when-downgrade" />
+        </div>
+      ) : (
+        <p className="p-note-box">Konum eklenmedi. Müşteri sayfasında yalnızca adres yazıyor{s.shop.address ? '; "Yol tarifi" adresle aranır' : ''}.</p>
+      )}
+
+      {found ? (
+        <div className="p-map-found" role="status">
+          <p>
+            <strong>{found.name ?? (found.from === 'gps' ? 'Bulunduğun yer' : 'Bulunan yer')}</strong> · {found.latitude.toFixed(6)}, {found.longitude.toFixed(6)}
+          </p>
+          <p className="p-muted">Haritadaki işaret dükkânın üstündeyse kaydet.</p>
+          <div className="p-btn-row">
+            <button type="button" className="p-btn p-btn-secondary" disabled={busy !== null} onClick={() => setFound(null)}>
+              Vazgeç
+            </button>
+            <button type="button" className="p-btn p-btn-dark" disabled={busy !== null} onClick={() => void save()}>
+              {busy === 'save' ? 'Kaydediliyor…' : 'Bu konumu kaydet'}
+            </button>
+          </div>
+        </div>
+      ) : (
+        saved && (
+          <div className="p-map-saved">
+            <span className="p-muted">
+              Kayıtlı: {saved.latitude.toFixed(6)}, {saved.longitude.toFixed(6)}
+              {saved.mapsUrl ? ' · Google bağlantısıyla' : ''}
+            </span>
+            <a className="p-link" href={openUrl(saved.latitude, saved.longitude, saved.mapsUrl)} target="_blank" rel="noopener noreferrer">
+              Google Haritalar'da aç ↗
+            </a>
+          </div>
+        )
+      )}
+
+      {!readOnly && !found && (
+        <>
+          <form
+            className="p-form p-loc-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void find();
+            }}
+          >
+            <label className="p-field">
+              <span>{saved ? 'Konumu değiştir' : 'Google Haritalar bağlantısı ya da koordinat'}</span>
+              <span className="p-loc-input">
+                <input
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
+                  placeholder="https://maps.app.goo.gl/… ya da 41.0082, 28.9784"
+                  inputMode="url"
+                  autoComplete="off"
+                  maxLength={2000}
+                />
+                <button type="submit" className="p-btn p-btn-dark" disabled={busy !== null}>
+                  {busy === 'find' ? 'Aranıyor…' : 'Bul'}
+                </button>
+              </span>
+            </label>
+          </form>
+          <div className="p-btn-row">
+            <button
+              type="button"
+              className="p-btn p-btn-secondary"
+              disabled={busy !== null || !secure}
+              title={secure ? undefined : 'Yalnızca güvenli (https) adreste ya da bu bilgisayarda çalışır'}
+              onClick={here}
+            >
+              {busy === 'gps' ? 'Konum alınıyor…' : 'Bulunduğum yeri kullan'}
+            </button>
+            {saved &&
+              (confirmDel ? (
+                <button type="button" className="p-btn p-btn-danger" disabled={busy !== null} onClick={() => void remove()}>
+                  {busy === 'del' ? 'Kaldırılıyor…' : 'Evet, konumu kaldır'}
+                </button>
+              ) : (
+                <button type="button" className="p-btn p-btn-secondary" disabled={busy !== null} onClick={() => setConfirmDel(true)}>
+                  Konumu kaldır
+                </button>
+              ))}
+          </div>
+          {!secure && <small className="p-field-hint">"Bulunduğum yeri kullan" yalnızca https adreste ya da bu bilgisayarda (localhost) çalışır.</small>}
+          <details className="p-help">
+            <summary>Bağlantıyı nasıl alırım?</summary>
+            <ol>
+              <li>Telefonda Google Haritalar'ı aç, dükkânını ara.</li>
+              <li>
+                <b>Paylaş</b>'a dokun, <b>Bağlantıyı kopyala</b>'yı seç.
+              </li>
+              <li>
+                Buraya yapıştır, <b>Bul</b>'a bas; haritadaki işaret doğruysa <b>Bu konumu kaydet</b>.
+              </li>
+            </ol>
+            <p>Dükkân Google'da kayıtlı değilse haritada dükkânın üstüne basılı tut (bilgisayarda sağ tıkla); çıkan koordinatları kopyalayıp yapıştır.</p>
+          </details>
+        </>
+      )}
+      {error && (
+        <p className="p-error" role="alert">
+          {error}
+        </p>
+      )}
     </section>
   );
 }
@@ -628,6 +949,7 @@ function LinkCard({ token, s, readOnly, onSaved, say }: CardProps & { say: (m: s
 
       {createPortal(
         <div className="p-print-card">
+          {s.shop.logoUrl && <img className="p-print-logo" src={s.shop.logoUrl} alt="" />}
           <h1>{s.shop.name}</h1>
           <p className="p-print-lead">Online randevu için okut</p>
           <div className="p-print-qr" dangerouslySetInnerHTML={{ __html: svg }} />

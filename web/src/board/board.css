@@ -1171,3 +1171,12 @@ html.board-tv {
     font-size: 24px;
   }
 }
+
+/* Yüklenen logo: kırpılmadan, beyaz zeminde */
+.b-logo.has-img {
+  background: #fff;
+  padding: 3px;
+}
+.b-logo.has-img img {
+  object-fit: contain;
+}

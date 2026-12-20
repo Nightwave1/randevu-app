@@ -5,6 +5,7 @@
  *  GET  /shops/:slug/slots?date&serviceId&staffId   boş saatler (staffId yoksa "Fark etmez")
  *  GET  /shops/:slug/days?from&count&serviceId&staffId   gün şeridi: her gün için durum ve boş saat sayısı
  *  GET  /shops/:slug/manifest.webmanifest    dükkâna özel PWA manifest'i (ana ekrana ekleme)
+ *  GET  /logos/:id                           dükkân logosu (panelden yüklenen; PNG / JPEG / WebP)
  *  GET  /q/:shortCode                        QR kodundaki kısa koddan dükkânın güncel slug'ı
  *  GET  /shops/:slug/stream                  boş saatler değişince haber (SSE): berber kapatınca saat ekrandan hemen düşer
  *  POST /shops/:slug/customer                { name, phone, channel? } kodsuz müşteri belirteci (doğrulama kapalıyken)
@@ -56,6 +57,10 @@ const Phone = z.string().min(10).max(20).transform((v, ctx) => {
 });
 
 const Channel = z.enum(['SMS', 'WHATSAPP']);
+
+/** Müşteri sayfasındaki harita ve "Yol tarifi al": koordinat yoksa null (adres varsa adresle aranır). */
+const locationOf = (s: { latitude: number | null; longitude: number | null; mapsUrl: string | null }) =>
+  s.latitude !== null && s.longitude !== null ? { latitude: s.latitude, longitude: s.longitude, mapsUrl: s.mapsUrl } : null;
 
 /** Kodsuz (telefon doğrulanmadan) alınan randevularda bir numaranın bu dükkânda aynı anda en fazla bekleyen randevusu */
 export const UNVERIFIED_MAX_UPCOMING = 3;
@@ -110,6 +115,7 @@ export function publicRoutes(d: Deps) {
           phone: shop.phone,
           address: shop.address,
           logoUrl: shop.logoUrl,
+          location: locationOf(shop),
           timezone: shop.timezone,
           currency: shop.currency,
           today: localDateOf(+nowOf(d), shop.timezone), // istemcinin saati yanlış olsa da gün şeridi doğru başlar
@@ -179,6 +185,20 @@ export function publicRoutes(d: Deps) {
           theme_color: '#1E7A70',
           icons: APP_ICONS,
         });
+    });
+
+    // Dükkân logosu (panelden yüklenen). Adres her yüklemede değişir: tarayıcı bir yıl önbellekte tutabilir.
+    f.get('/logos/:id', async (req, reply) => {
+      const { id } = z.object({ id: z.uuid() }).parse(req.params);
+      const logo = await d.system.shopLogo.findUnique({ where: { id }, select: { mime: true, bytes: true } });
+      if (!logo) throw new HttpError(404, 'NOT_FOUND');
+      return reply
+        .header('content-type', logo.mime)
+        .header('cache-control', 'public, max-age=31536000, immutable')
+        .header('x-content-type-options', 'nosniff')
+        .header('content-security-policy', "default-src 'none'; sandbox")
+        .header('cross-origin-resource-policy', 'cross-origin')
+        .send(Buffer.from(logo.bytes));
     });
 
     f.get('/shops/:slug/stream', async (req, reply) => {
@@ -326,7 +346,12 @@ export function publicRoutes(d: Deps) {
       const a = await d.system.appointment.findUnique({
         where: { manageToken: token },
         include: {
-          shop: { select: { name: true, slug: true, timezone: true, currency: true, phone: true, address: true, pushOnlyReminder1h: true, notifyChannels: true } },
+          shop: {
+            select: {
+              name: true, slug: true, timezone: true, currency: true, phone: true, address: true, logoUrl: true, latitude: true, longitude: true, mapsUrl: true,
+              pushOnlyReminder1h: true, notifyChannels: true,
+            },
+          },
           staff: { select: { name: true } },
           customer: { select: { notifyChannel: true } },
         },
@@ -341,7 +366,10 @@ export function publicRoutes(d: Deps) {
         serviceName: a.serviceName,
         priceMinor: a.priceMinor,
         staffName: a.staff.name,
-        shop: { name: a.shop.name, slug: a.shop.slug, timezone: a.shop.timezone, currency: a.shop.currency, phone: a.shop.phone, address: a.shop.address },
+        shop: {
+          name: a.shop.name, slug: a.shop.slug, timezone: a.shop.timezone, currency: a.shop.currency, phone: a.shop.phone, address: a.shop.address,
+          logoUrl: a.shop.logoUrl, location: locationOf(a.shop),
+        },
         cancellable,
         pushKey: d.push?.publicKey ?? null,
         pushOnly1h: a.shop.pushOnlyReminder1h,

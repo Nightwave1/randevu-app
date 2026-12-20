@@ -5,7 +5,8 @@ import { dateTimeLong, money } from '../format';
 import { useInstall } from '../install';
 import { linkProps } from '../router';
 import { forgetAppointment, getFlag, savedAppointments, setFlag } from '../storage';
-import { CalendarIcon, ChevronIcon, CloseIcon, ShareIcon } from '../ui';
+import { mapsLinks } from '../maps';
+import { CalendarIcon, ChevronIcon, CloseIcon, LocationCard, ShareIcon } from '../ui';
 
 export function ServiceStep({ shop, selected, onPick }: { shop: Shop; selected: string | null; onPick: (s: Service) => void }) {
   return (
@@ -27,6 +28,12 @@ export function ServiceStep({ shop, selected, onPick }: { shop: Shop; selected: 
         ))}
         {shop.services.length === 0 && <p className="muted">Bu dükkân henüz hizmet eklemedi.</p>}
       </div>
+      {mapsLinks(shop.location, shop.address) && (
+        <>
+          <h2 className="section-title">Konum</h2>
+          <LocationCard shop={shop} />
+        </>
+      )}
     </div>
   );
 }

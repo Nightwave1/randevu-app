@@ -29,6 +29,7 @@
     "test:push": "tsx --test test/push.test.ts",
     "test:whatsapp": "tsx --test test/whatsapp.test.ts",
     "test:kodsuz": "tsx --test test/kodsuz.test.ts",
+    "test:konum": "tsx --test test/logo-konum.test.ts",
     "vapid": "tsx scripts/vapid.ts",
     "dene:bildirim": "tsx scripts/dene-bildirim.ts"
   },

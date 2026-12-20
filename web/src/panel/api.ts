@@ -146,10 +146,13 @@ export function saveSession(s: Session | null) {
 async function call<T>(method: string, path: string, token: string | null, body?: unknown): Promise<T> {
   const headers: Record<string, string> = { accept: 'application/json' };
   if (token) headers.authorization = `Bearer ${token}`;
-  if (body !== undefined) headers['content-type'] = 'application/json';
+  // Resim (logo) olduğu gibi gönderilir; geri kalan her şey JSON
+  const blob = body instanceof Blob ? body : null;
+  if (blob) headers['content-type'] = blob.type;
+  else if (body !== undefined) headers['content-type'] = 'application/json';
   let res: Response;
   try {
-    res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), cache: 'no-store' });
+    res = await fetch(path, { method, headers, body: blob ?? (body === undefined ? undefined : JSON.stringify(body)), cache: 'no-store' });
   } catch {
     throw new ApiError(0, 'NETWORK', null);
   }
@@ -272,6 +275,24 @@ export function panelErrorText(e: unknown, fallback: (e: unknown) => string): st
       return 'Bunu yalnızca dükkân sahibi yapabilir.';
     case 'NOT_FOUND':
       return 'Kayıt bulunamadı; sayfayı yenile.';
+    case 'LOGO_UNSUPPORTED':
+    case 'FST_ERR_CTP_INVALID_MEDIA_TYPE':
+      return 'Bu dosya kullanılamıyor. PNG, JPG ya da WebP bir resim seç.';
+    case 'LOGO_TOO_LARGE':
+    case 'FST_ERR_CTP_BODY_TOO_LARGE':
+      return 'Resim çok büyük. Daha küçük bir resim seç.';
+    case 'LOGO_DIMENSIONS':
+      return 'Resim çok küçük ya da çok büyük (16 ile 2048 piksel arası olmalı).';
+    case 'MAPS_LINK_INVALID':
+      return 'Bu bir Google Haritalar bağlantısı değil. Google Haritalar\'da dükkânını aç, Paylaş > Bağlantıyı kopyala ile aldığın bağlantıyı yapıştır.';
+    case 'LOCATION_NOT_FOUND':
+      return 'Bu bağlantıda konum bulunamadı. Google Haritalar\'da dükkânın üzerine basılı tut (bilgisayarda sağ tıkla), çıkan koordinatları (ör. 41.0082, 28.9784) kopyalayıp yapıştır.';
+    case 'MAPS_LINK_UNREACHABLE':
+      return 'Kısa bağlantı açılamadı. Bağlantıyı tarayıcıda açıp adres çubuğundaki uzun bağlantıyı ya da koordinatları yapıştır.';
+    case 'INVALID_LOCATION':
+      return 'Konum geçersiz.';
+    case 'TOO_MANY_REQUESTS':
+      return 'Çok sık denendi. Bir dakika sonra tekrar dene.';
     default:
       return fallback(e);
   }
@@ -289,6 +310,10 @@ export interface Settings {
     shortCode: string;
     phone: string | null;
     address: string | null;
+    logoUrl: string | null;
+    latitude: number | null;
+    longitude: number | null;
+    mapsUrl: string | null;
     timezone: string;
     currency: string;
     isPublished: boolean;
@@ -317,7 +342,19 @@ export interface SettingsPatch {
   slotStepMin?: number;
   notifyChannels?: NotifyChannel[];
   pushOnlyReminder1h?: boolean;
+  location?: { latitude: number; longitude: number; mapsUrl: string | null } | null;
 }
+
+export interface ResolvedLocation {
+  latitude: number;
+  longitude: number;
+  mapsUrl: string | null;
+  name: string | null;
+}
+
+export const uploadLogo = (token: string, image: Blob) => call<Settings>('PUT', '/panel/settings/logo', token, image);
+export const deleteLogo = (token: string) => call<Settings>('DELETE', '/panel/settings/logo', token);
+export const resolveLocation = (token: string, input: string) => call<ResolvedLocation>('POST', '/panel/settings/location/resolve', token, { input });
 
 export const getSettings = (token: string) => call<Settings>('GET', '/panel/settings', token);
 export const updateSettings = (token: string, patch: SettingsPatch) => call<Settings>('PATCH', '/panel/settings', token, patch);

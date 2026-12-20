@@ -26,6 +26,8 @@ export interface Deps {
   /** Web Push (.env'de VAPID anahtarları). Yoksa müşteri sayfasında "Bildirimleri aç" görünmez. */
   push?: { publicKey: string; extraHosts: string[] } | null;
   now?: () => Date;
+  /** Google Haritalar kısa bağlantılarını açmak için (testlerde sahte); yoksa fetch */
+  mapsFetch?: import('../maps').FetchLike;
 }
 
 export const nowOf = (d: Deps) => (d.now ? d.now() : new Date());
