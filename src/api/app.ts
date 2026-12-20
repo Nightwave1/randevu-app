@@ -12,9 +12,21 @@ import { publicRoutes } from './routes/public';
 
 export type { Deps } from './context';
 
-export async function buildApp(d: Deps, opts: { logger?: boolean; corsOrigins?: string[] } = {}) {
+/**
+ * TRUST_PROXY: API bir ters vekilin (Caddy, nginx) arkasındaysa istemcinin gerçek adresi X-Forwarded-For'dan okunur.
+ * Yoksa bütün istekler vekilin adresinden (127.0.0.1) gelmiş görünür ve giriş / kayıt hız sınırları herkesi tek kişi sayar.
+ * Değer: boş (kapalı) | loopback (aynı makinedeki vekil, önerilen) | 127.0.0.1,::1 gibi adresler | true (her vekile güven).
+ */
+export function trustProxyFrom(v: string | undefined): boolean | string {
+  const s = v?.trim() ?? '';
+  if (!s || s === '0' || s.toLowerCase() === 'false') return false;
+  if (s === '1' || s.toLowerCase() === 'true') return true;
+  return s;
+}
+
+export async function buildApp(d: Deps, opts: { logger?: boolean; corsOrigins?: string[]; trustProxy?: boolean | string } = {}) {
   // forceCloseConnections: kapanırken açık SSE bağlantıları beklenmez
-  const f = Fastify({ logger: opts.logger ?? false, bodyLimit: 64 * 1024, forceCloseConnections: true });
+  const f = Fastify({ logger: opts.logger ?? false, bodyLimit: 64 * 1024, forceCloseConnections: true, trustProxy: opts.trustProxy ?? false });
   await f.register(cors, { origin: opts.corsOrigins && opts.corsOrigins.length ? opts.corsOrigins : false });
   f.setErrorHandler(errorHandler);
   // features: kurulum betikleri açık API'nin yeni sürüm olup olmadığını buradan anlar;

@@ -47,7 +47,7 @@ try {
       }
       const user = await system.user.create({ data: { email, name, role: 'SUPER_ADMIN', passwordHash: await hashPassword(password) } });
       await system.auditLog.create({ data: { actorId: user.id, action: 'admin.account.create', entity: 'User', entityId: user.id, data: { via: 'script' } } });
-      console.log(`Süper Admin hesabı oluşturuldu: ${email}\nİlk girişte http://localhost:5173/admin doğrulama uygulamasını bağlamak için QR kodu gösterir.`);
+      console.log(`Süper Admin hesabı oluşturuldu: ${email}\nİlk girişte ${(process.env.PUBLIC_URL ?? 'http://localhost:5173').replace(/\/+$/, '')}/admin doğrulama uygulamasını bağlamak için QR kodu gösterir.`);
     } else {
       const data: { passwordHash?: string; totpSecret?: null; totpLastStep?: null; isActive?: boolean } = {};
       if (password) data.passwordHash = await hashPassword(password);

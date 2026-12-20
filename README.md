@@ -503,7 +503,56 @@ Süper Admin (`Authorization: Bearer <admin oturumu>`; hepsi sistem kullanıcıs
 | GET / PUT | `/admin/settings` `{ phoneVerification }` | Platform ayarı: müşteriden doğrulama kodu istensin mi (işlem geçmişine yazılır) |
 | GET / PUT | `/admin/board-layout` `{ profiles }` | Salon ekranı görünümü: çözünürlüğe göre profiller (GET: varsayılanlar ve TV'lerin bildirdiği boyutlar) |
 
-Hatalar her zaman `{ "error": "KOD" }` biçimindedir: `VALIDATION` (400), `UNAUTHORIZED` (401), `FORBIDDEN` / `WRONG_SHOP` / `BOOKING_CLOSED` / `PASSWORD_CHANGE_REQUIRED` (403), `NOT_FOUND` (404), `SLOT_UNAVAILABLE` / `STALE_REVISION` / `ANOTHER_IN_PROGRESS` / `HAS_APPOINTMENTS` / `NOT_CANCELLABLE` / `STAFF_LIMIT` / `SERVICE_NEEDS_STAFF` / `SERVICE_NAME_TAKEN` / `SERVICE_IN_USE` / `STAFF_IN_USE` / `EMAIL_TAKEN` (409), `INVALID_TRANSITION` (422), `TOO_MANY_CODES` / `TOO_MANY_ATTEMPTS` (429, `Retry-After` başlığıyla).
+Hatalar her zaman `{ "error": "KOD" }` biçimindedir: `VALIDATION` (400), `UNAUTHORIZED` (401), `FORBIDDEN` / `WRONG_SHOP` / `BOOKING_CLOSED` / `PASSWORD_CHANGE_REQUIRED` (403), `NOT_FOUND` (404), `SLOT_UNAVAILABLE` / `STALE_REVISION` / `ANOTHER_IN_PROGRESS` / `HAS_APPOINTMENTS` / `NOT_CANCELLABLE` / `STAFF_LIMIT` / `SERVICE_NEEDS_STAFF` / `SERVICE_NAME_TAKEN` / `SERVICE_IN_USE` / `STAFF_IN_USE` / `EMAIL_TAKEN` (409), `INVALID_TRANSITION` (422), `TOO_MANY_CODES` / `TOO_MANY_ATTEMPTS` (429, `Retry-After` başlığıyla), `SMS_UNAVAILABLE` (503: SMS bağlı değil, doğrulama kodu gönderilemedi).
+
+## Sunucuya kurulum (canlı)
+
+Tek bir küçük Linux sunucusu yeter (Oracle Cloud Always Free, Hetzner, Contabo…; Ubuntu 24.04, ARM ya da x86, en az
+1 GB bellek). Her şey aynı makinede çalışır: PostgreSQL, API, bildirim işçisi ve önlerinde https'i kendisi alan Caddy.
+
+**Kurulum ve güncelleme tek komut.** Sunucuya ssh ile bağlanıp:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Nightwave1/randevu-app/main/deploy/kur.sh -o kur.sh && sudo bash kur.sh
+```
+
+Windows'ta `sunucu-kurulum.ps1` aynı işi yapar: ilk seferde sunucunun IP'sini ve SSH anahtarını sorar (`~/.ssh/config`
+içine `randevu-sunucu` olarak yazar), sonra menüden kur / güncelle, durum, alan adı, SMS, Süper Admin seçilir.
+
+İlk kurulumda sorulanlar: alan adı (boş bırakılırsa deneme için `<ip>.nip.io`), Süper Admin e-postası ve şifresi
+(ekranda görünmez), isteğe bağlı Netgsm bilgileri. Betik:
+
+- PostgreSQL, Node.js 22, Caddy kurar; belleği 2 GB'tan azsa 2 GB takas alanı açar.
+- Kodu `/opt/randevu`'ya GitHub'dan çeker, `randevu` kullanıcısıyla çalıştırır.
+- Veritabanı şifrelerini, `JWT_SECRET`'ı ve bildirim (VAPID) anahtarlarını sunucuda rastgele üretir, `/opt/randevu/.env`
+  dosyasına yazar (izin 600). Hiçbiri ekrana yazılmaz.
+- Boş veritabanına `deploy/sema.sql`'i (bütün migration'lar uygulanmış şema) yükler, ondan yeni migration'ları
+  `psql` ile sırayla uygular. Kayıt Prisma'nın `_prisma_migrations` tablosuna, aynı biçimde yazılır
+  (`npx prisma migrate deploy` da çalışır).
+- `randevu-api` ve `randevu-isci` systemd servislerini açar (çökerse ya da sunucu yeniden başlarsa kendiliğinden kalkar).
+- `/etc/caddy/Caddyfile`'ı `deploy/Caddyfile.sablon`'dan yazar: `/public/`, `/panel/`, `/auth/`, `/admin/`, `/board`,
+  `/health` → API, geri kalan her adres `web/dist` (SPA). `TRUST_PROXY=loopback` ile API istemcinin gerçek adresini
+  görür (giriş hız sınırları); dışarıdan gelen sahte `X-Forwarded-For` Caddy'de silinir.
+- Güvenlik duvarında 80 / 443 kapalıysa (Oracle'ın Ubuntu imajı, ufw) sorup açar. Oracle'da ayrıca
+  **Security List → Ingress** kuralı gerekir (80 ve 443, kaynak `0.0.0.0/0`).
+- Her gece 03:30'da veritabanı yedeği: `/var/backups/randevu`, 14 gün.
+
+Aynı komut sonraki çalışmalarda **günceller**: son sürümü çeker, paketleri kurar, sayfaları ayrı klasöre derleyip
+bir anda yer değiştirir, yeni migration'ları uygular, servisleri yeniden başlatır. `.env`'ye dokunmaz.
+
+```bash
+sudo bash /opt/randevu/deploy/kur.sh                          # güncelle
+sudo bash /opt/randevu/deploy/kur.sh --alan-adi ornek.com     # alan adını değiştir (QR'ları yeniden bas)
+sudo bash /opt/randevu/deploy/kur.sh --sms                    # Netgsm bilgileri (boş bırakılırsa SMS kapanır)
+sudo bash /opt/randevu/deploy/kur.sh --yonetici               # Süper Admin aç / şifre değiştir
+sudo bash /opt/randevu/deploy/kur.sh --durum                  # servisler, son kayıtlar, yedekler
+```
+
+`SMS_PROVIDER=none` ile API ve işçi çalışır; hatırlatmalar yalnızca Web Push ile gider. Bu durumda Süper Admin müşteri
+doğrulama kodunu açarsa kod isteği `503 SMS_UNAVAILABLE` döner (müşteriye "dükkânı arayın" yazar).
+
+`deploy/sema.sql` geliştirici aracıyla üretilir: `deploy/sema-uret.sh <başvuru-veritabanı-adresi>`. Yeni migration
+eklemek için yenilemek gerekmez; kurulum, dosyanın kapsadığından sonraki migration'ları kendisi uygular.
 
 ## Üç veritabanı kullanıcısı
 
@@ -524,6 +573,8 @@ ikinci kez çalıştırılırsa bir şey değiştirmez).
 | --- | --- |
 | `prisma/schema.prisma` | 20 model (Prisma 7) |
 | `prisma/raw/001_constraints.sql`, `002_rls.sql`, `roles.sql` | Veritabanı kuralları, RLS, roller |
+| `deploy/kur.sh`, `deploy/lib.sh`, `deploy/Caddyfile.sablon` | Sunucuya kurulum ve güncelleme (Caddy, systemd, yedek) |
+| `deploy/sema.sql`, `deploy/sema-uret.sh` | Boş sunucu için şema anlık görüntüsü ve onu üreten araç |
 | `prisma/raw/003_utc.sql` | Eski kurulumda kaymış saklanan zamanları düzeltir, veritabanını UTC yapar |
 | `prisma/migrations/20261217000000_otp_kodlari` | Doğrulama kodu tablosu ve RLS kuralı |
 | `src/tenant.ts`, `src/db.ts`, `src/pg.ts` | Kiracı bağlamı (`forShop`), veritabanı istemcileri (UTC oturum) |

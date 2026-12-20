@@ -1,0 +1,3 @@
+# Sunucuda çalışan betikler Windows'tan gönderilse de LF satır sonuyla kalsın
+*.sh text eol=lf
+deploy/Caddyfile.sablon text eol=lf

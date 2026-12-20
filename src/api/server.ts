@@ -4,7 +4,7 @@
  */
 import 'dotenv/config';
 import { createClients } from '../db';
-import { buildApp } from './app';
+import { buildApp, trustProxyFrom } from './app';
 import { Tokens } from './auth';
 import { smsSenderFromEnv, whatsappCodeSenderFromEnv } from '../notify/providers';
 import { pushConfigFromEnv } from '../notify/push';
@@ -29,7 +29,11 @@ const server = await buildApp(
     realtime,
     push: pushConfigFromEnv(process.env),
   },
-  { logger: true, corsOrigins: process.env.WEB_ORIGIN?.split(',').map((s) => s.trim()).filter(Boolean) },
+  {
+    logger: true,
+    corsOrigins: process.env.WEB_ORIGIN?.split(',').map((s) => s.trim()).filter(Boolean),
+    trustProxy: trustProxyFrom(process.env.TRUST_PROXY),
+  },
 );
 
 const port = Number(process.env.PORT ?? 3000);

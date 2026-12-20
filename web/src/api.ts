@@ -224,6 +224,8 @@ export function errorText(e: unknown): string {
       return 'Bu numaraya kısa sürede çok fazla kod gönderildi. Birkaç dakika sonra tekrar dene.';
     case 'INVALID_CODE':
       return 'Kod hatalı ya da süresi dolmuş.';
+    case 'SMS_UNAVAILABLE':
+      return 'Doğrulama kodu şu anda gönderilemiyor. Lütfen dükkânı arayarak randevu al.';
     case 'NAME_REQUIRED':
       return 'Adını yazman gerekiyor.';
     case 'SLOT_UNAVAILABLE':

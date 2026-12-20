@@ -1,0 +1,35 @@
+# deploy/kur.sh bu şablondan üretir ({{...}} alanları doldurulur). /etc/caddy/Caddyfile'ı elle değiştirirseniz
+# kur.sh bir sonraki çalışmada üzerine yazar (eskisini Caddyfile.yedek olarak saklar).
+#
+# Caddy https sertifikasını Let's Encrypt'ten kendisi alır ve yeniler; 80 ve 443 portlarının açık olması yeter.
+
+{{ALAN}} {
+	# API: müşteri sayfasının verisi (/public/...), berber paneli (/panel/...), giriş (/auth/...),
+	# Süper Admin (/admin/...), sıra ekranı (/board, /board/...). /panel, /admin, /ekran sayfaların kendisidir.
+	@api path /public/* /panel/* /auth/* /admin/* /board /board/* /health
+	handle @api {
+		reverse_proxy 127.0.0.1:{{PORT}}
+	}
+
+	# Sayfalar (web/dist). Dükkân bağlantıları (/berber-mehmet), /panel, /admin, /ekran gibi adresler index.html'e gider.
+	handle {
+		root * {{KOK}}/web/dist
+		encode zstd gzip
+		# Adı içeriğine göre değişen dosyalar sonsuza kadar önbellekte kalabilir; geri kalanı her açılışta denetlenir.
+		@varlik path /assets/*
+		header @varlik Cache-Control "public, max-age=31536000, immutable"
+		@diger not path /assets/*
+		header @diger Cache-Control "no-cache"
+		@manifest path *.webmanifest
+		header @manifest Content-Type "application/manifest+json"
+		try_files {path} /index.html
+		file_server
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+}

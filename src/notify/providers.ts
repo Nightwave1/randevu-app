@@ -9,6 +9,7 @@
  * Hata sınıfları: kalıcı (bu numaraya bu kanaldan gönderilemez → sıradaki kanala geçilir ya da vazgeçilir)
  * ve geçici (ağ, sağlayıcı sistem hatası, hız sınırı → artan aralıklarla yeniden denenir).
  */
+import { HttpError } from '../api/errors';
 import type { SmsSender } from '../api/otp';
 
 export type ChannelName = 'SMS' | 'WHATSAPP';
@@ -232,7 +233,16 @@ export function providersFromEnv(env: Env, log: (s: string) => void = console.lo
 /** Müşteri doğrulama kodu (API) aynı SMS sağlayıcısından gider. */
 export function smsSenderFromEnv(env: Env, log: (s: string) => void = console.log): SmsSender {
   const p = providersFromEnv({ ...env, WHATSAPP_PROVIDER: 'none' }, log).SMS;
-  if (!p) throw new Error('Doğrulama kodu için bir SMS sağlayıcısı gerekli (SMS_PROVIDER=console ya da netgsm)');
+  // SMS_PROVIDER=none: API yine açılır (müşteri doğrulama kodu varsayılan olarak kapalıdır). Süper Admin kodu açarsa
+  // ve SMS bağlı değilse müşteri 503 SMS_UNAVAILABLE görür; WhatsApp bağlıysa kod oradan gitmeyi dener.
+  if (!p) {
+    return {
+      async send() {
+        log('[doğrulama] kod gönderilemedi: SMS bağlı değil (SMS_PROVIDER=none). Süper Admin → Sistem → müşteri doğrulama kodunu kapatın ya da Netgsm bilgilerini girin.');
+        throw new HttpError(503, 'SMS_UNAVAILABLE');
+      },
+    };
+  }
   return {
     async send(to, text) {
       await p.send({ to, text, whatsapp: { template: '', params: {} } });
