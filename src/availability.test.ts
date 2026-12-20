@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import {
   MIN,
   addDays,
+  businessBounds,
+  businessDate,
   dayBounds,
   freeIntervals,
   generateSlots,
@@ -15,6 +17,7 @@ import {
   localToUtc,
   normalize,
   onWeekday,
+  overnightTails,
   reopenRange,
   subtract,
   tzOffsetMs,
@@ -227,4 +230,27 @@ test('normalize / subtract / intersect: 1000 rastgele durumda bit dizisi referan
     assert.deepEqual(subtract(A, B), fromBits(a.map((x, i) => x && !b[i])));
     assert.deepEqual(intersect(A, B), fromBits(a.map((x, i) => x && b[i])));
   }
+});
+
+test('gece yarısını aşan mesai: Cumartesi 09:00–00:30; gece saatleri Cumartesiye sayılır', () => {
+  const tz = 'Europe/Istanbul';
+  const sat = '2026-12-26';
+  const sun = '2026-12-27';
+  assert.equal(isoWeekday(sat), 6);
+  const tails = overnightTails([
+    { weekday: 6, isOpen: true, intervals: [{ startMin: 540, endMin: 1470 }] },
+    { weekday: 7, isOpen: false, intervals: [{ startMin: 540, endMin: 1500 }] }, // kapalı gün sayılmaz
+    { weekday: 5, isOpen: true, intervals: [{ startMin: 540, endMin: 2000 }] }, // en çok 6 saat
+  ]);
+  assert.deepEqual(tails, [0, 0, 0, 0, 0, 360, 30, 0]);
+  assert.equal(businessDate(localToUtc(sun, 15, tz), tz, tails), sat, 'Pazar 00:15 Cumartesinin');
+  assert.equal(businessDate(localToUtc(sun, 30, tz), tz, tails), sun, 'Pazar 00:30 Pazarın');
+  assert.equal(businessDate(localToUtc(sat, 600, tz), tz, tails), sat);
+  assert.deepEqual(businessBounds(sat, tz, tails), { start: localToUtc(sat, 360, tz), end: localToUtc(sun, 30, tz) }, 'Cuma gecesi 06:00 bitti');
+
+  const day: DayInput = { date: sat, tz, shopDay: { isOpen: true, intervals: [{ startMin: 540, endMin: 1470 }] }, blocks: [], busy: [] };
+  assert.deepEqual(freeIntervals(day), [{ start: localToUtc(sat, 540, tz), end: localToUtc(sun, 30, tz) }]);
+  const slots = generateSlots(freeIntervals(day), sat, tz, { durationMin: 30, stepMin: 15 });
+  assert.equal(slots.at(-1), localToUtc(sun, 0, tz), 'son saat 00:00 (00:30 kapanış)');
+  assert.ok(isSlotBookable(day, localToUtc(sun, 0, tz), { durationMin: 30, stepMin: 15 }));
 });

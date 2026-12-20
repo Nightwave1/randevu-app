@@ -29,7 +29,8 @@ CREATE UNIQUE INDEX appointment_one_in_progress_per_staff
 ALTER TABLE "Appointment"     ADD CONSTRAINT appointment_time_order CHECK ("endsAt" > "startsAt");
 ALTER TABLE "TimeBlock"       ADD CONSTRAINT time_block_time_order  CHECK ("endsAt" > "startsAt");
 ALTER TABLE "WorkingDay"      ADD CONSTRAINT working_day_weekday    CHECK ("weekday" BETWEEN 1 AND 7);
-ALTER TABLE "WorkingInterval" ADD CONSTRAINT working_interval_range CHECK ("startMin" >= 0 AND "endMin" <= 1440 AND "startMin" < "endMin");
+-- Kapanış gece yarısını aşabilir: en geç ertesi sabah 06:00 (1800); açılış o günün içinde
+ALTER TABLE "WorkingInterval" ADD CONSTRAINT working_interval_range CHECK ("startMin" >= 0 AND "startMin" < 1440 AND "endMin" <= 1800 AND "startMin" < "endMin");
 
 -- 4) DÜKKÂN GENELİ HAFTALIK SATIRIN TEKİLLİĞİ -----------------------------------
 -- Şemadaki @@unique([shopId, staffId, weekday]) staffId NULL iken NULL'ları birbirinden "farklı"

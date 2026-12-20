@@ -7,7 +7,7 @@ import type { Block, CalendarData, Conflict, Me, Policy, WeekRow } from './api';
 import { CloseDialog, ConflictBox, Modal } from './dialogs';
 import type { Prefill } from './dialogs';
 import { useChangeStream, useMedia } from './live';
-import { gaps, hhmm, intersect, minuteIn, rangesText, roundDown, roundUp } from './time';
+import { DAY_END_MAX, gaps, hhmm, intersect, minuteIn, rangesText, roundDown, roundUp } from './time';
 import type { Range } from './time';
 
 const PX_PER_HOUR = 52;
@@ -36,6 +36,21 @@ function effective(data: CalendarData, weekday: number, staffId: string | null):
     if (st?.state === 'OPEN') return { closed: null, open: intersect(shop.intervals, st.intervals) };
   }
   return { closed: null, open: shop.intervals };
+}
+
+const weekdayOf = (ymd: string) => ((new Date(`${ymd}T12:00:00Z`).getUTCDay() + 6) % 7) + 1;
+
+/**
+ * İş günü: dükkân gece yarısından sonra da açıksa (Cumartesi 09:00–00:30) Pazar 00:15'teki randevu Cumartesi sütununda
+ * görünür (sunucudaki businessDate ile aynı kural).
+ */
+function businessDay(data: CalendarData, iso: string): string {
+  const tz = data.shop.timezone;
+  const date = localDateOf(iso, tz);
+  const prev = addDays(date, -1);
+  const row = data.week.shop[weekdayOf(prev) - 1];
+  const tail = row.state === 'OPEN' ? Math.max(0, ...row.intervals.map((i) => i.endMin)) - 1440 : 0;
+  return tail > 0 && nowMinutes(Date.parse(iso), tz) < tail ? prev : date;
 }
 
 /** Dükkânın yerel saatiyle şimdi kaçıncı dakika */
@@ -126,10 +141,10 @@ export function CalendarScreen({ token, me, onUnauthorized }: { token: string; m
     const all: WeekRow[] = [data.week.shop, ...Object.values(data.week.staff)].flat();
     for (const r of all) for (const i of r.intervals) (a = Math.min(a, i.startMin)), (b = Math.max(b, i.endMin));
     for (const x of data.appointments) {
-      const day = data.days.find((d) => d.date === localDateOf(x.startsAt, data.shop.timezone));
+      const day = data.days.find((d) => d.date === businessDay(data, x.startsAt));
       if (!day) continue;
       a = Math.min(a, Math.max(0, minuteIn(x.startsAt, day.start)));
-      b = Math.max(b, Math.min(1440, minuteIn(x.endsAt, day.start)));
+      b = Math.max(b, Math.min(DAY_END_MAX, minuteIn(x.endsAt, day.start)));
     }
     if (!Number.isFinite(a) || !Number.isFinite(b) || a >= b) return [540, 1140];
     return [Math.floor(a / 60) * 60, Math.ceil(b / 60) * 60];
@@ -461,14 +476,15 @@ export function CalendarScreen({ token, me, onUnauthorized }: { token: string; m
                 const isPast = d.date < today;
                 const shopEff = effective(data, d.weekday, null);
                 const dayBlocks = data.blocks.filter((b) => Date.parse(b.startsAt) < Date.parse(d.end) && Date.parse(b.endsAt) > Date.parse(d.start));
-                const nowMin = d.date === today ? minuteIn(new Date(nowMs).toISOString(), d.start) : null;
+                const nowIso = new Date(nowMs).toISOString();
+                const nowMin = d.date === businessDay(data, nowIso) ? minuteIn(nowIso, d.start) : null;
                 return (
                   <div key={d.date} className={`p-day${isPast ? ' past' : ''}`} style={{ backgroundSize: `100% ${PX_PER_HOUR}px` }}>
                     {lanes.map((l, li) => {
                       const eff = effective(data, d.weekday, l.id || null);
                       const left = `${(li / lanes.length) * 100}%`;
                       const width = `${100 / lanes.length}%`;
-                      const appts = data.appointments.filter((a) => (l.id ? a.staffId === l.id : true) && localDateOf(a.startsAt, tz) === d.date);
+                      const appts = data.appointments.filter((a) => (l.id ? a.staffId === l.id : true) && businessDay(data, a.startsAt) === d.date);
                       const laneBlocks = dayBlocks.filter((b) => b.staffId !== null && b.staffId === l.id);
                       return (
                         <div
@@ -480,7 +496,15 @@ export function CalendarScreen({ token, me, onUnauthorized }: { token: string; m
                             const rect = e.currentTarget.getBoundingClientRect();
                             const min = lo + ((e.clientY - rect.top) / PX_PER_HOUR) * 60;
                             const start = roundDown(min, 30);
-                            openDialog({ mode: 'range', date: d.date, startMin: start, endMin: Math.min(1440, start + 60), staffId: tab === 'all' ? null : l.id || null });
+                            // Gece yarısından sonrası ertesi günün saati olarak kapatılır
+                            const night = start >= 1440;
+                            openDialog({
+                              mode: 'range',
+                              date: night ? addDays(d.date, 1) : d.date,
+                              startMin: start % 1440,
+                              endMin: Math.min(DAY_END_MAX, (start % 1440) + 60),
+                              staffId: tab === 'all' ? null : l.id || null,
+                            });
                           }}
                           title={isOwner && !isPast ? 'Kapatmak için dokun' : undefined}
                         >
@@ -618,7 +642,8 @@ export function CalendarScreen({ token, me, onUnauthorized }: { token: string; m
 
 function BlockBox({ b, day, y, isOwner, onPick, full }: { b: Block; day: CalendarData['days'][number]; y: (m: number) => number; isOwner: boolean; onPick: (b: Block) => void; full?: boolean }) {
   const s = Math.max(0, minuteIn(b.startsAt, day.start));
-  const e = Math.min(1440, minuteIn(b.endsAt, day.start));
+  // Tüm gün kapatma o günün gece yarısından sonraki mesaisini de kapatır
+  const e = b.allDay ? DAY_END_MAX : Math.min(DAY_END_MAX, minuteIn(b.endsAt, day.start));
   const top = y(s);
   const h = y(e) - top;
   if (h <= 0) return null;

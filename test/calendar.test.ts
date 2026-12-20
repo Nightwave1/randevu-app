@@ -11,6 +11,7 @@ import { Tokens, hashPassword } from '../src/api/auth';
 import type { SmsSender } from '../src/api/otp';
 import { RealtimeHub } from '../src/realtime';
 import { forShop } from '../src/tenant';
+import { bookAppointment } from '../src/calendar.service';
 
 const appUrl = process.env.APP_DATABASE_URL;
 const systemUrl = process.env.SYSTEM_DATABASE_URL;
@@ -297,4 +298,67 @@ test('açılış / kapanış saatleri: haftalık saatler kaydedilir, müşteri y
   assert.deepEqual(after.body.week.shop[6].intervals, [{ startMin: 660, endMin: 780 }, { startMin: 840, endMin: 1020 }]);
   const log = await system.auditLog.findFirstOrThrow({ where: { shopId: H.id, action: 'hours.update' }, orderBy: { createdAt: 'desc' } });
   assert.deepEqual((log.data as { canceled: number }).canceled, 1);
+});
+
+test('gece yarısından sonra kapanış: Cumartesi 09:00–00:30, gece saatleri Cumartesiye sayılır', async () => {
+  const H = await makeShop('takvim-gece');
+  const tok = (await req('POST', '/auth/login', { body: { email: H.ownerEmail, password: 'sahip12345' } })).body.token as string;
+  const sat = addDays(monday, 5);
+  const sun = addDays(monday, 6);
+  const put = (days: object[], policy?: string) => req('PUT', '/panel/hours', { token: tok, body: { days, ...(policy ? { policy } : {}) } });
+  const satNight = { weekday: 6, isOpen: true, intervals: [{ startMin: 540, endMin: 1470 }] };
+
+  // Sınırlar: kapanış en geç 06:00 (1800), açılış o günün içinde; gece mesaisi ertesi günün açılışına taşamaz
+  assert.equal((await put([{ weekday: 6, isOpen: true, intervals: [{ startMin: 540, endMin: 1801 }] }])).status, 400);
+  assert.equal((await put([{ weekday: 6, isOpen: true, intervals: [{ startMin: 1440, endMin: 1500 }] }])).status, 400);
+  const clash = await put([satNight, { weekday: 7, isOpen: true, intervals: [{ startMin: 0, endMin: 600 }] }]);
+  assert.equal(clash.status, 400);
+  assert.match(clash.body.message, /Cumartesi gece mesaisi Pazar açılışıyla çakışıyor/);
+
+  assert.deepEqual((await put([satNight])).body, { changed: 1, canceled: 0, kept: 0 });
+  const cal = await req('GET', `/panel/calendar?from=${monday}&days=7`, { token: tok });
+  assert.deepEqual(cal.body.week.shop[5].intervals, [{ startMin: 540, endMin: 1470 }]);
+
+  // Müşteri Cumartesi listesinde gece yarısından sonrasını da görür (30 dk hizmet: son saat 00:00)
+  const slots = async () => (await req('GET', `/public/shops/${H.slug}/slots?date=${sat}&serviceId=${H.service}&staffId=${H.mehmet}`)).body.slots as string[];
+  const s1 = await slots();
+  assert.equal(s1[s1.length - 1], iso(sun, '00:00'));
+  assert.ok(s1.includes(iso(sat, '23:45')));
+  const days = await req('GET', `/public/shops/${H.slug}/days?from=${sat}&count=2&serviceId=${H.service}&staffId=${H.mehmet}`);
+  assert.equal(days.body.days[1].status, 'CLOSED', 'Pazar yine kapalı (gece saatleri Cumartesinin)');
+
+  // Pazarın tüm gün kapatılması Cumartesi gecesini kesmez
+  const sunBlock = await req('POST', '/panel/time-blocks', { token: tok, body: { date: sun, kind: 'HOLIDAY', policy: 'KEEP' } });
+  assert.equal(sunBlock.status, 201, JSON.stringify(sunBlock.body));
+  assert.equal((await slots()).at(-1), iso(sun, '00:00'));
+  assert.equal((await req('DELETE', `/panel/time-blocks/${sunBlock.body.id}`, { token: tok })).status, 204);
+
+  // Pazar 00:00 randevusu alınabilir (önceki günün mesaisinden)
+  const appt = await bookAppointment(forShop(app, H.id), { staffId: H.mehmet, serviceId: H.service, customerId: H.customer, startsAt: new Date(iso(sun, '00:00')) });
+  const apptId = appt.id;
+
+  // Panelin gün listesi: Cumartesiye sayılır, Pazara değil
+  const listSat = await req('GET', `/panel/appointments?date=${sat}`, { token: tok });
+  assert.ok(listSat.body.appointments.some((a: { id: string }) => a.id === apptId));
+  const listSun = await req('GET', `/panel/appointments?date=${sun}`, { token: tok });
+  assert.ok(!listSun.body.appointments.some((a: { id: string }) => a.id === apptId));
+  // Takvim haftanın son gününün gecesini de getirir
+  const cal2 = await req('GET', `/panel/calendar?from=${addDays(monday, -1)}&days=7`, { token: tok });
+  assert.ok(cal2.body.appointments.some((a: { id: string }) => a.id === apptId), 'Cumartesi son gün olsa da gece randevusu gelir');
+
+  // Cumartesiyi 23:00'te kapatmak, Cumartesi kapatmak ya da Cumartesi tüm gün kapatmak bu randevuyu sorar
+  const shorter = await put([{ weekday: 6, isOpen: true, intervals: [{ startMin: 540, endMin: 1380 }] }]);
+  assert.equal(shorter.status, 409);
+  assert.deepEqual(shorter.body.conflicts.map((c: { id: string }) => c.id), [apptId]);
+  const closeSat = await req('PUT', '/panel/weekdays/6', { token: tok, body: { isOpen: false, policy: 'REJECT' } });
+  assert.equal(closeSat.status, 409);
+  assert.deepEqual(closeSat.body.conflicts.map((c: { id: string }) => c.id), [apptId]);
+  const satBlock = await req('POST', '/panel/time-blocks', { token: tok, body: { date: sat, kind: 'HOLIDAY' } });
+  assert.equal(satBlock.status, 409);
+  assert.ok(satBlock.body.conflicts.some((c: { id: string }) => c.id === apptId), 'tüm gün kapatma gecesini de kapsar');
+  // "Kalsın" ile kapatınca Cumartesinin gece saatleri de kapanır
+  assert.equal((await req('POST', '/panel/time-blocks', { token: tok, body: { date: sat, kind: 'HOLIDAY', policy: 'KEEP' } })).status, 201);
+  assert.deepEqual(await slots(), []);
+  // Pazarın kendi saatleri değişince (Cumartesi gecesine dokunmadan) bu randevu sorulmaz
+  assert.equal((await put([{ weekday: 7, isOpen: true, intervals: [{ startMin: 600, endMin: 1080 }] }])).status, 200);
 });

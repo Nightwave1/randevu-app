@@ -5,8 +5,9 @@
  *
  * Kurallar
  *  • Tüm aralıklar yarı-açık [start, end) ve epoch-ms'dir: 10:00–10:30 ile 10:30–11:00 çakışmaz.
- *  • Haftalık mesai, dükkânın saat diliminde "gece yarısından itibaren dakika" olarak gelir
- *    (endMin ≤ 1440; mesai gece yarısını aşmaz).
+ *  • Haftalık mesai, dükkânın saat diliminde "gece yarısından itibaren dakika" olarak gelir. Kapanış gece yarısını
+ *    aşabilir (en geç ertesi sabah 06:00: endMin ≤ 1800). Gece yarısından sonraki kısım o güne sayılır ("iş günü"):
+ *    Cumartesi 09:00–00:30 ise Pazar 00:15'teki randevu Cumartesinin listesinde ve takviminde görünür.
  *  • Saat ızgarası yerel gece yarısına sabitlenir (09:00, 09:15, …): aralık 09:10'da başlasa da
  *    ilk saat 09:15 olur.
  */
@@ -32,6 +33,11 @@ export const MIN = 60_000;
 
 /** Yeni açılan bir günün varsayılan mesaisi: 09:00–19:00 */
 export const DEFAULT_OPEN: MinuteInterval[] = [{ startMin: 9 * 60, endMin: 19 * 60 }];
+
+/** Mesai gece yarısını en çok bu kadar aşabilir (ertesi sabah 06:00). */
+export const OVERNIGHT_MAX_MIN = 6 * 60;
+/** Bir günün kapanışı en geç: 1440 + 360 (ertesi gün 06:00) */
+export const DAY_END_MAX = 24 * 60 + OVERNIGHT_MAX_MIN;
 
 // ───────────────────────── Saat dilimi yardımcıları (bağımlılıksız, Intl tabanlı) ─────────────────────────
 
@@ -103,6 +109,37 @@ export function localDateOf(utc: Instant, tz: string): string {
 /** Yerel günün [00:00, ertesi gün 00:00) aralığı. Yaz saati geçiş günlerinde 23 ya da 25 saattir. */
 export function dayBounds(date: string, tz: string): Interval {
   return { start: localToUtc(date, 0, tz), end: localToUtc(addDays(date, 1), 0, tz) };
+}
+
+// ───────────────────────── Gece yarısını aşan mesai ("iş günü") ─────────────────────────
+
+/** Haftanın her günü (1–7) için mesainin ertesi güne taşan kısmı (dakika; 0 = taşmıyor). Dizi 8 elemanlı, [0] boş. */
+export type Tails = number[];
+
+export function overnightTails(rows: { weekday: number; isOpen: boolean; intervals: MinuteInterval[] }[]): Tails {
+  const tails = Array<number>(8).fill(0);
+  for (const r of rows) {
+    if (!r.isOpen) continue;
+    const end = Math.max(0, ...r.intervals.map((i) => i.endMin));
+    tails[r.weekday] = Math.max(tails[r.weekday], Math.min(OVERNIGHT_MAX_MIN, Math.max(0, end - 24 * 60)));
+  }
+  return tails;
+}
+
+/** Anın iş günü: gece yarısından sonra, önceki günün taşan mesaisi içinde kalan an önceki güne sayılır. */
+export function businessDate(utc: Instant, tz: string, tails: Tails): string {
+  const date = localDateOf(utc, tz);
+  const prev = addDays(date, -1);
+  const minute = (utc - localToUtc(date, 0, tz)) / MIN;
+  return minute < tails[isoWeekday(prev)] ? prev : date;
+}
+
+/** İş gününün [başlangıç, bitiş) aralığı: önceki günün taşan kısmından sonra başlar, bu günün taşan kısmıyla biter. */
+export function businessBounds(date: string, tz: string, tails: Tails): Interval {
+  return {
+    start: localToUtc(date, tails[isoWeekday(addDays(date, -1))], tz),
+    end: localToUtc(addDays(date, 1), tails[isoWeekday(date)], tz),
+  };
 }
 
 // ───────────────────────── Aralık aritmetiği ─────────────────────────

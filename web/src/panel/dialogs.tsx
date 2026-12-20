@@ -4,7 +4,7 @@ import { errorText } from '../api';
 import { addDays, dayLong, localDateOf, timeOf } from '../format';
 import { KIND_LABEL, closeTime, conflictsOf } from './api';
 import type { CalendarData, Conflict, Kind, Policy } from './api';
-import { hhmm, quarterOptions } from './time';
+import { endLabel, endOptions, hhmm, quarterOptions } from './time';
 
 export interface Prefill {
   mode: 'range' | 'day';
@@ -206,9 +206,9 @@ export function CloseDialog(p: {
             <label className="p-field">
               <span>Bitiş</span>
               <select value={endMin} onChange={(e) => setEndMin(Number(e.target.value))}>
-                {quarterOptions(15, 1440).map((m) => (
+                {endOptions(startMin, endMin).map((m) => (
                   <option key={m} value={m}>
-                    {hhmm(m)}
+                    {endLabel(m)}
                   </option>
                 ))}
               </select>

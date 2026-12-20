@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { errorText, getDays, getSlots } from '../api';
 import type { DayInfo, Service, Shop, StaffMember } from '../api';
-import { addDays, dayLong, dayOfMonth, hourOf, timeOf, weekdayShort } from '../format';
+import { addDays, dayLong, dayOfMonth, hourOf, localDateOf, timeOf, weekdayShort } from '../format';
 import { Loading, Notice } from '../ui';
 import { ServiceSummary } from './StaffStep';
 
@@ -138,11 +138,14 @@ export function TimeStep(p: {
     p.setNotice(null);
   };
 
+  // Dükkân gece yarısından sonra da açıksa o saatler bu günün sonunda, ayrı başlıkla (ertesi günün tarihindedir)
+  const night = (s: string) => day !== null && localDateOf(s, tz) !== day;
   const groups = slots
     ? [
-        { title: 'Öğleden önce', items: slots.filter((s) => hourOf(s, tz) < 12) },
-        { title: 'Öğleden sonra', items: slots.filter((s) => hourOf(s, tz) >= 12 && hourOf(s, tz) < 17) },
-        { title: 'Akşam', items: slots.filter((s) => hourOf(s, tz) >= 17) },
+        { title: 'Öğleden önce', items: slots.filter((s) => !night(s) && hourOf(s, tz) < 12) },
+        { title: 'Öğleden sonra', items: slots.filter((s) => !night(s) && hourOf(s, tz) >= 12 && hourOf(s, tz) < 17) },
+        { title: 'Akşam', items: slots.filter((s) => !night(s) && hourOf(s, tz) >= 17) },
+        { title: 'Gece yarısından sonra', items: slots.filter(night) },
       ].filter((g) => g.items.length > 0)
     : [];
   const staffName = staffId ? p.staff.find((m) => m.id === staffId)?.name : null;

@@ -2,10 +2,27 @@
 
 export type Range = { startMin: number; endMin: number };
 
-/** "09:30" */
+/** Kapanış gece yarısını aşabilir: en geç ertesi sabah 06:00 */
+export const DAY_END_MAX = 24 * 60 + 6 * 60;
+
+/** "09:30". Gece yarısı ve sonrası saat gibi yazılır: 1440 → "00:00", 1470 → "00:30" ("24:00" yok). */
 export function hhmm(min: number): string {
-  const m = Math.max(0, Math.min(1440, Math.round(min)));
+  const m = Math.max(0, Math.min(DAY_END_MAX, Math.round(min))) % 1440;
   return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+}
+
+/** Kapanış / bitiş seçeneğinin yazısı: gece yarısından sonrası belli olsun ("00:30 (gece)"). */
+export function endLabel(min: number): string {
+  if (min === 1440) return '00:00 (gece yarısı)';
+  return min > 1440 ? `${hhmm(min)} (gece)` : hhmm(min);
+}
+
+/** Kapanış seçenekleri: açılıştan 15 dk sonrasından ertesi sabah 06:00'ya kadar (seçili değer listede yoksa o da). */
+export function endOptions(startMin: number, current: number): number[] {
+  const out: number[] = [];
+  for (let m = Math.max(15, Math.floor(startMin / 15) * 15 + 15); m <= DAY_END_MAX; m += 15) out.push(m);
+  if (!out.includes(current)) out.push(current);
+  return out.sort((a, b) => a - b);
 }
 
 /** "09:00 – 12:30, 13:30 – 19:00" */

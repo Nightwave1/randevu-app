@@ -21,7 +21,25 @@ import { customersWithPush, pushJob } from './push.service';
 import { channelFor, rerouteJobs } from './channels';
 import type { MsgChannel } from './channels';
 import type { TenantDb, Tx } from './tenant';
-import { DEFAULT_OPEN, MIN, addDays, dayBounds, freeIntervals, generateSlots, isSlotBookable, isoWeekday, localDateOf, localToUtc, onWeekday, reopenRange } from './availability';
+import {
+  DAY_END_MAX,
+  DEFAULT_OPEN,
+  MIN,
+  OVERNIGHT_MAX_MIN,
+  addDays,
+  businessBounds,
+  businessDate,
+  dayBounds,
+  freeIntervals,
+  generateSlots,
+  isSlotBookable,
+  isoWeekday,
+  localDateOf,
+  localToUtc,
+  overnightTails,
+  reopenRange,
+} from './availability';
+import type { Tails } from './availability';
 import type { DayInput, MinuteInterval, SlotRules, WeeklyDay } from './availability';
 
 type Channel = Prisma.NotificationJobCreateManyInput['channel'];
@@ -116,8 +134,16 @@ export async function cancelAppointments(
 
 // ───────────────────────── müsaitlik (liste ve doğrulama aynı yoldan) ─────────────────────────
 
+/** Dükkânın haftalık saatlerinden, her günün gece yarısını aşan kısmı (iş günü hesabı için). */
+export async function shopTails(tx: Tx): Promise<Tails> {
+  const rows = await tx.workingDay.findMany({ where: { staffId: null }, include: { intervals: true } });
+  return overnightTails(rows.map((r) => ({ weekday: r.weekday, isOpen: r.isOpen, intervals: r.intervals })));
+}
+
 export async function loadDayInput(tx: Tx, shop: { id: string; timezone: string }, staffId: string, date: string): Promise<DayInput> {
-  const { start, end } = dayBounds(date, shop.timezone);
+  const { start, end: dayEnd } = dayBounds(date, shop.timezone);
+  // Mesai gece yarısını aşabilir: ertesi sabahın 06:00'sına kadarki kapatma ve randevular da hesaba girer
+  const end = localToUtc(addDays(date, 1), OVERNIGHT_MAX_MIN, shop.timezone);
   const overlaps = { startsAt: { lt: new Date(end) }, endsAt: { gt: new Date(start) } };
   const [days, blocks, busy] = await inOrder(
     () => tx.workingDay.findMany({
@@ -136,7 +162,12 @@ export async function loadDayInput(tx: Tx, shop: { id: string; timezone: string 
     tz: shop.timezone,
     shopDay: weekly(days.find((d) => d.staffId === null)),
     staffDay: weekly(days.find((d) => d.staffId === staffId)),
-    blocks: blocks.map((b) => ({ start: +b.startsAt, end: +b.endsAt })),
+    blocks: [
+      // Ertesi günün "tüm gün" kapatması bu gecenin mesaisini kesmez (Pazar tatil, Cumartesi gece 00:30'a kadar açık)
+      ...blocks.filter((b) => !(b.allDay && +b.startsAt >= dayEnd)).map((b) => ({ start: +b.startsAt, end: +b.endsAt })),
+      // Bu gün tümüyle kapatıldıysa gece yarısından sonraki kısmı da kapalı
+      ...(blocks.some((b) => b.allDay && +b.startsAt <= start && +b.endsAt >= dayEnd) ? [{ start, end }] : []),
+    ],
     busy: busy.map((b) => ({ start: +b.startsAt, end: +b.endsAt })),
   };
 }
@@ -258,10 +289,13 @@ export async function bookAppointment(
       const candidates = p.staffId ? eligible.filter((id) => id === p.staffId) : eligible;
       const rules = slotRules(shop, service.durationMin);
       staffId = undefined;
-      for (const candidate of candidates) {
-        if (isSlotBookable(await loadDayInput(tx, shop, candidate, date), +p.startsAt, rules)) {
-          staffId = candidate;
-          break;
+      // Gece yarısından sonraki saat önceki günün mesaisine de ait olabilir (Cumartesi 09:00–00:30)
+      search: for (const candidate of candidates) {
+        for (const d of [date, addDays(date, -1)]) {
+          if (isSlotBookable(await loadDayInput(tx, shop, candidate, d), +p.startsAt, rules)) {
+            staffId = candidate;
+            break search;
+          }
         }
       }
       if (!staffId) throw new SlotUnavailableError();
@@ -370,9 +404,11 @@ export async function closeRange(
     const staffIds = await lockStaff(tx, shopId, p.staffId);
     const shop = await tx.shop.findUniqueOrThrow({ where: { id: shopId } });
 
-    // Bu aralıkla çakışan aktif randevular; kilit altında okunduğu için eksiksizdir.
+    // Bu aralıkla çakışan aktif randevular; kilit altında okunduğu için eksiksizdir. Tüm gün kapatılınca o günün gece
+    // yarısından sonraki mesaisi de kapanır (Cumartesi 09:00–00:30): oradaki randevular da sorulur.
+    const until = p.allDay ? Math.max(+p.end, businessBounds(localDateOf(+p.end - 1, shop.timezone), shop.timezone, await shopTails(tx)).end) : +p.end;
     const conflicts = await tx.appointment.findMany({
-      where: { shopId: shopId, staffId: { in: staffIds }, status: { notIn: [...NON_BLOCKING] }, startsAt: { lt: p.end }, endsAt: { gt: p.start } },
+      where: { shopId: shopId, staffId: { in: staffIds }, status: { notIn: [...NON_BLOCKING] }, startsAt: { lt: new Date(until) }, endsAt: { gt: p.start } },
       orderBy: { startsAt: 'asc' },
       include: CONFLICT_NAMES,
     });
@@ -496,7 +532,8 @@ export async function getCalendar(db: TenantDb, p: { from: string; days: number;
       return { date, weekday: isoWeekday(date), start: new Date(b.start), end: new Date(b.end) };
     });
     const from = days[0].start;
-    const to = days[days.length - 1].end;
+    // Son günün gece yarısından sonraki mesaisi (ertesi sabah 06:00'ya kadar) de gelir; panel onu o günün sütununda gösterir
+    const to = new Date(localToUtc(addDays(days[days.length - 1].date, 1), OVERNIGHT_MAX_MIN, tz));
     const [staff, workingDays, blocks, appointments, upcoming] = await inOrder(
       () => tx.staff.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }], select: { id: true, name: true, color: true } }),
       () => tx.workingDay.findMany({ include: { intervals: { orderBy: { startMin: 'asc' } } } }),
@@ -547,19 +584,18 @@ export async function setWeekdayOpen(
     const staffIds = await lockStaff(tx, shopId, p.staffId);
     const shop = await tx.shop.findUniqueOrThrow({ where: { id: shopId } });
 
-    // Kapatırken: şu andan sonraki ve o haftanın gününe düşen aktif randevular (yerel saate göre).
+    // Kapatırken: şu andan sonraki ve o haftanın gününe düşen aktif randevular (yerel saate göre; gece yarısından
+    // sonraki mesai önceki güne sayılır).
+    const tails = p.isOpen ? [] : await shopTails(tx);
     const conflicts = p.isOpen
       ? []
-      : onWeekday(
+      : (
           await tx.appointment.findMany({
             where: { shopId: shopId, staffId: { in: staffIds }, status: { notIn: [...NON_BLOCKING] }, startsAt: { gte: new Date() } },
             orderBy: { startsAt: 'asc' },
             include: CONFLICT_NAMES,
-          }),
-          p.weekday,
-          shop.timezone,
-          (a) => +a.startsAt,
-        );
+          })
+        ).filter((a) => isoWeekday(businessDate(+a.startsAt, shop.timezone, tails)) === p.weekday);
     if (conflicts.length > 0 && p.policy === 'REJECT') return { ok: false as const, conflicts };
 
     const existing = await tx.workingDay.findFirst({ where: { shopId: shopId, staffId: p.staffId, weekday: p.weekday } });
@@ -603,6 +639,9 @@ export async function setWeekdayOpen(
 
 // ───────────────────────── dükkânın haftalık açılış / kapanış saatleri ─────────────────────────
 
+const WEEKDAY_TR = ['Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi', 'Pazar'];
+const hhmmOf = (min: number) => `${String(Math.floor(min / 60) % 24).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
+
 export interface WeekHoursInput {
   weekday: number; // 1 = Pazartesi … 7 = Pazar
   isOpen: boolean;
@@ -610,7 +649,10 @@ export interface WeekHoursInput {
   intervals: MinuteInterval[];
 }
 
-/** Aralıklar sıralı, çakışmasız, [0, 1440] içinde; açık günde en az bir aralık. Hata: RangeError (API: 400). */
+/**
+ * Aralıklar sıralı ve çakışmasız; açılış [00:00, 24:00), kapanış en geç ertesi sabah 06:00 (1800); açık günde en az bir
+ * aralık. Hata: RangeError (API: 400).
+ */
 export function validateWeekHours(days: WeekHoursInput[]): WeekHoursInput[] {
   if (days.length === 0 || days.length > 7) throw new RangeError('1–7 gün gönderilmeli');
   const seen = new Set<number>();
@@ -621,9 +663,10 @@ export function validateWeekHours(days: WeekHoursInput[]): WeekHoursInput[] {
     if (d.intervals.length > 3) throw new RangeError('Bir günde en fazla 3 çalışma aralığı olabilir');
     const list = [...d.intervals].sort((a, b) => a.startMin - b.startMin);
     list.forEach((i, k) => {
-      if (!Number.isInteger(i.startMin) || !Number.isInteger(i.endMin) || i.startMin < 0 || i.endMin > 1440 || i.startMin >= i.endMin) {
+      if (!Number.isInteger(i.startMin) || !Number.isInteger(i.endMin) || i.startMin < 0 || i.startMin >= 1440 || i.startMin >= i.endMin) {
         throw new RangeError('Açılış saati kapanıştan önce olmalı');
       }
+      if (i.endMin > DAY_END_MAX) throw new RangeError('Kapanış en geç ertesi sabah 06:00 olabilir');
       if (k > 0 && i.startMin < list[k - 1].endMin) throw new RangeError('Çalışma aralıkları üst üste binemez');
     });
     if (d.isOpen && list.length === 0) throw new RangeError('Açık günün en az bir çalışma aralığı olmalı');
@@ -660,18 +703,44 @@ export async function setShopHours(db: TenantDb, p: { days: WeekHoursInput[]; po
     });
     if (changed.length === 0) return { ok: true as const, changed: 0, canceled: 0, kept: 0 };
 
-    // Çakışma: değişen günlere düşen ileriki aktif randevulardan yeni saatlere tam sığmayanlar
+    // Yeni haftanın tamamı: gönderilen günler + dokunulmayan günlerin kayıtlı saatleri
+    const week = Array.from({ length: 7 }, (_, i) => {
+      const wd = i + 1;
+      const sent = days.find((d) => d.weekday === wd);
+      if (sent) return sent;
+      const row = current.find((w) => w.weekday === wd);
+      return { weekday: wd, isOpen: row?.isOpen ?? false, intervals: (row?.intervals ?? []).map((x) => ({ startMin: x.startMin, endMin: x.endMin })) };
+    });
+    // Gece yarısını aşan mesai ertesi günün açılışına taşamaz
+    for (const d of week) {
+      const tail = d.isOpen ? Math.max(0, ...d.intervals.map((i) => i.endMin)) - 1440 : 0;
+      const next = week[d.weekday % 7];
+      if (tail > 0 && next.isOpen && next.intervals.length > 0 && next.intervals[0].startMin < tail) {
+        throw new RangeError(
+          `${WEEKDAY_TR[d.weekday - 1]} gece mesaisi ${WEEKDAY_TR[next.weekday - 1]} açılışıyla çakışıyor (gece bitişi ${hhmmOf(tail)}, ${WEEKDAY_TR[next.weekday - 1]} açılışı ${hhmmOf(next.intervals[0].startMin)})`,
+        );
+      }
+    }
+
+    // Çakışma: değişen günlerin mesaisine düşen (gece yarısından sonrası önceki güne sayılır) ileriki aktif
+    // randevulardan yeni saatlere tam sığmayanlar
     const future = await tx.appointment.findMany({
       where: { staffId: { in: staffIds }, status: { notIn: [...NON_BLOCKING] }, startsAt: { gte: now } },
       orderBy: { startsAt: 'asc' },
       include: CONFLICT_NAMES,
     });
+    const changedDays = new Set(changed.map((c) => c.weekday));
+    const fits = (wd: number, startMin: number, endMin: number) => {
+      const d = week[wd - 1];
+      return d.isOpen && d.intervals.some((i) => i.startMin <= startMin && endMin <= i.endMin);
+    };
     const conflicts = future.filter((a) => {
-      const d = changed.find((c) => c.weekday === isoWeekday(localDateOf(+a.startsAt, tz)));
-      if (!d) return false;
-      if (!d.isOpen) return true;
+      const own = isoWeekday(localDateOf(+a.startsAt, tz));
+      const prev = own === 1 ? 7 : own - 1;
+      if (!changedDays.has(own) && !changedDays.has(prev)) return false;
       const m = localMinutes(a, tz);
-      return !d.intervals.some((i) => i.startMin <= m.startMin && m.endMin <= i.endMin);
+      // Kendi gününün mesaisine ya da önceki günün gece yarısından sonraki kısmına sığıyor mu
+      return !fits(own, m.startMin, m.endMin) && !fits(prev, m.startMin + 1440, m.endMin + 1440);
     });
     if (conflicts.length > 0 && p.policy === 'REJECT') return { ok: false as const, conflicts };
 

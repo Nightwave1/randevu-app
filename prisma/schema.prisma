@@ -389,7 +389,7 @@ model WorkingInterval {
   shopId       String @db.Uuid
   workingDayId String @db.Uuid
   startMin     Int // gece yarısından dakika, [0, 1440)
-  endMin       Int // (startMin, 1440]
+  endMin       Int // (startMin, 1800]: 1440'ı aşarsa kapanış ertesi gün (en geç 06:00); o kısım bu güne sayılır
 
   workingDay WorkingDay @relation(fields: [workingDayId, shopId], references: [id, shopId], onDelete: Cascade)
 

@@ -130,6 +130,12 @@ Her kart ayrı kaydedilir; değişiklik yokken "Kaydet" kapalıdır, "Geri al" k
   Kaydedince müşteri sayfası yeni saatleri hemen gösterir. Yeni saatlerin dışında kalan ileriki randevu varsa liste
   gösterilir: "Randevular kalsın" ya da "İptal et ve müşterilere haber ver". Çalışanın kendi izin günleri bozulmaz;
   çalışan dükkân saatleri içinde çalışır. İşlem geçmişine `hours.update` olarak yazılır.
+- **Gece yarısından sonra kapanış:** kapanış en geç ertesi sabah 06:00 olabilir; seçeneklerde "24:00" yok, gece yarısı
+  "00:00 (gece yarısı)", sonrası "00:30 (gece)" diye yazar (`endMin` 1440'ı aşar, en çok 1800). Gece yarısından sonraki
+  saatler o güne sayılır ("iş günü", `src/availability.ts`): Cumartesi 09:00–00:30 ise müşteri Cumartesi listesinde
+  "Gece yarısından sonra" başlığıyla 00:00'ı görür; panel takviminde, gün listesinde ve sıra ekranında da Cumartesiye
+  sayılır. Cumartesi tüm gün kapatılırsa gecesi de kapanır; Pazarın tüm gün kapatılması Cumartesi gecesini kesmez.
+  Gece mesaisi ertesi günün açılışına taşamaz (ör. Pazar 00:00'da açılıyorsa); panel bunu kaydetmeden söyler.
 - **Yaklaşan kapatmalar** listesi ve takvimdeki kapalı bloğa dokunarak "Geri aç".
 - Haftalık ızgara: randevular, kapatmalar, mesai dışı saatler, şu anki saat çizgisi; "Tüm dükkân" sekmesinde her çalışan ayrı şerit. Telefonda tek günlük görünüm.
 - **Müşteri ekranına anında yansır:** kapatma `pg_notify` ile duyurulur, müşteri sayfası `GET /public/shops/:slug/stream` akışından haber alıp boş saatleri hemen yeniler (seçtiği saat kapandıysa uyarılır). Panel de dükkândaki her değişikliği (yeni randevu, iptal) anlık görür.
@@ -547,7 +553,8 @@ npm test             # 36 birim test
 npm run test:e2e     # 17 uçtan uca test (servisler + RLS)
 npm run test:api     # 17 API testi
 npm run test:board   # 11 sıra ekranı testi (anlık akış, kapıdan gelen, boş koltuğa alma, koltuk ekleme dahil)
-npm run test:calendar # 7 takvim testi (yerel saatle kapatma, çakışma, geri aç, müşteri akışı, açılış / kapanış saatleri)
+npm run test:calendar # 8 takvim testi (yerel saatle kapatma, çakışma, geri aç, müşteri akışı, açılış / kapanış saatleri,
+                     #   gece yarısından sonra kapanış)
 npm run test:notify  # 10 bildirim testi (metinler, karar kuralları, Netgsm / WhatsApp istekleri, WhatsApp kodu; veritabanı gerekmez)
 npm run test:worker  # 9 işçi testi (zamanında gönderim, atlama, erteleme, yeniden deneme, SMS'e düşme, iki işçi, telefonsuz müşteri)
 npm run test:admin   # 7 Süper Admin testi (iki adımlı giriş, deneme sınırı, dükkân açma, ödeme / askı / iade, raporlar, SMS kullanımı ve kota,

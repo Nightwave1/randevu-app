@@ -27,8 +27,8 @@
 import type { FastifyInstance } from 'fastify';
 import { inOrder } from '../../tenant';
 import { z } from 'zod';
-import { addDays, dayBounds, isoWeekday, localDateOf, localToUtc } from '../../availability';
-import { closeRange, deleteTimeBlock, getCalendar, reopenRangeTx, setShopHours, setWeekdayOpen } from '../../calendar.service';
+import { DAY_END_MAX, addDays, businessBounds, businessDate, dayBounds, isoWeekday, localDateOf, localToUtc } from '../../availability';
+import { closeRange, deleteTimeBlock, getCalendar, reopenRangeTx, setShopHours, setWeekdayOpen, shopTails } from '../../calendar.service';
 import { CHANNELS, SLOT_STEPS, changeSlug, checkSlug, getSettings, updateSettings } from '../../settings.service';
 import { STAFF_COLORS, changePassword, deleteService, deleteStaff, disableStaffAccount, getCatalog, reorder, saveService, saveStaff, setStaffAccount } from '../../catalog.service';
 import { actionsFor } from '../../queue';
@@ -59,6 +59,8 @@ const conflictView = (c: Conflict) => ({
   customerName: c.customer.name,
 });
 const Minute = z.number().int().min(0).max(1440);
+/** Kapanış gece yarısını aşabilir: en geç ertesi sabah 06:00 (1800) */
+const EndMinute = z.number().int().min(1).max(DAY_END_MAX);
 const Kind = z.enum(['HOLIDAY', 'SICK_LEAVE', 'EMERGENCY', 'BREAK', 'OTHER']);
 
 export function panelRoutes(d: Deps) {
@@ -127,8 +129,10 @@ export function panelRoutes(d: Deps) {
       const q = z.object({ date: Day.optional() }).parse(req.query);
       return db.run(async (tx) => {
         const shop = await tx.shop.findUniqueOrThrow({ where: { id: db.shopId }, select: { timezone: true } });
-        const date = q.date ?? localDateOf(+nowOf(d), shop.timezone);
-        const { start, end } = dayBounds(date, shop.timezone);
+        // İş günü: gece yarısından sonraki mesai (Cumartesi 09:00–00:30) o güne sayılır
+        const tails = await shopTails(tx);
+        const date = q.date ?? businessDate(+nowOf(d), shop.timezone, tails);
+        const { start, end } = businessBounds(date, shop.timezone, tails);
         const rows = await tx.appointment.findMany({
           where: { startsAt: { gte: new Date(start), lt: new Date(end) }, status: { not: 'CANCELED' } },
           orderBy: [{ startsAt: 'asc' }],
@@ -204,7 +208,7 @@ export function panelRoutes(d: Deps) {
       const body = z
         .union([
           z.object({ ...common, start: When, end: When, allDay: z.boolean().optional() }),
-          z.object({ ...common, date: Day, endDate: Day.optional(), startMin: Minute.optional(), endMin: Minute.optional() }),
+          z.object({ ...common, date: Day, endDate: Day.optional(), startMin: Minute.optional(), endMin: EndMinute.optional() }),
         ])
         .parse(req.body);
       let range: { start: Date; end: Date; allDay: boolean };
@@ -259,7 +263,7 @@ export function panelRoutes(d: Deps) {
               z.object({
                 weekday: z.number().int().min(1).max(7),
                 isOpen: z.boolean(),
-                intervals: z.array(z.object({ startMin: Minute, endMin: Minute })).max(3),
+                intervals: z.array(z.object({ startMin: Minute, endMin: EndMinute })).max(3),
               }),
             )
             .min(1)

@@ -3,7 +3,7 @@ import { ApiError, errorText } from '../api';
 import { WEEKDAY_NAME, conflictsOf, saveHours } from './api';
 import type { CalendarData, Conflict, Policy } from './api';
 import { ConflictBox, Modal } from './dialogs';
-import { hhmm, quarterOptions } from './time';
+import { endLabel, endOptions, hhmm, quarterOptions } from './time';
 import type { Range } from './time';
 
 type Day = { weekday: number; isOpen: boolean; ranges: Range[] };
@@ -11,13 +11,21 @@ type Day = { weekday: number; isOpen: boolean; ranges: Range[] };
 const DEFAULT_RANGE: Range = { startMin: 9 * 60, endMin: 19 * 60 };
 const MAX_RANGES = 3;
 
-/** Aralıklar sıralı, başlangıç < bitiş ve üst üste binmiyor mu; sorun varsa Türkçe açıklama. */
-function problemOf(d: Day): string | null {
+/**
+ * Aralıklar sıralı, başlangıç < bitiş ve üst üste binmiyor mu; gece yarısını aşan kapanış ertesi günün açılışına
+ * taşıyor mu. Sorun varsa Türkçe açıklama.
+ */
+function problemOf(d: Day, all: Day[]): string | null {
   if (!d.isOpen) return null;
   if (d.ranges.length === 0) return 'en az bir çalışma aralığı olmalı';
   for (const [i, r] of d.ranges.entries()) {
     if (r.startMin >= r.endMin) return 'açılış saati kapanıştan önce olmalı';
     if (i > 0 && r.startMin < d.ranges[i - 1].endMin) return 'ara, önceki aralık bitmeden başlıyor';
+  }
+  const tail = d.ranges[d.ranges.length - 1].endMin - 1440;
+  const next = all.find((x) => x.weekday === (d.weekday % 7) + 1);
+  if (tail > 0 && next?.isOpen && next.ranges.length > 0 && next.ranges[0].startMin < tail) {
+    return `gece kapanışı ${hhmm(tail + 1440)}, ${WEEKDAY_NAME[next.weekday - 1]} açılışı ${hhmm(next.ranges[0].startMin)}: ertesi günün açılışıyla çakışıyor`;
   }
   return null;
 }
@@ -70,7 +78,7 @@ export function HoursDialog(p: {
     setCopied(from.weekday);
   };
 
-  const problems = days.map((d) => ({ d, problem: problemOf(d) })).filter((x) => x.problem);
+  const problems = days.map((d) => ({ d, problem: problemOf(d, days) })).filter((x) => x.problem);
 
   const save = async (policy: Policy = 'REJECT') => {
     if (problems.length > 0) {
@@ -125,12 +133,15 @@ export function HoursDialog(p: {
         }}
       >
         <h2 id="p-dialog-title">Çalışma saatleri</h2>
-        <p className="p-muted">Müşteri yalnızca bu saatler içinde randevu alabilir. Öğle arası için güne ikinci bir aralık ekle.</p>
+        <p className="p-muted">
+          Müşteri yalnızca bu saatler içinde randevu alabilir. Öğle arası için güne ikinci bir aralık ekle. Gece yarısından sonra kapanıyorsan
+          kapanışta "(gece)" yazan saati seç (en geç 06:00); o saatler aynı güne sayılır.
+        </p>
 
         <div className="p-hours-list">
           {days.map((d) => {
             const name = WEEKDAY_NAME[d.weekday - 1];
-            const problem = problemOf(d);
+            const problem = problemOf(d, days);
             return (
               <div key={d.weekday} className={`p-hours-day${d.isOpen ? '' : ' off'}`}>
                 <div className="p-hours-head">
@@ -161,9 +172,9 @@ export function HoursDialog(p: {
                         </select>
                         <span aria-hidden="true">–</span>
                         <select aria-label={`${name} ${i + 1}. aralık kapanış`} value={r.endMin} onChange={(e) => setRange(d.weekday, i, 'endMin', Number(e.target.value))}>
-                          {quarterOptions(15, 1440).map((m) => (
+                          {endOptions(r.startMin, r.endMin).map((m) => (
                             <option key={m} value={m}>
-                              {m === 1440 ? '24:00' : hhmm(m)}
+                              {endLabel(m)}
                             </option>
                           ))}
                         </select>

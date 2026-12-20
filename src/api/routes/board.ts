@@ -19,10 +19,11 @@
  */
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { dayBounds, localDateOf } from '../../availability';
+import { businessBounds, businessDate } from '../../availability';
 import { actionsFor, buildBoard, maskName } from '../../queue';
 import { changeStatus, undoStatus } from '../../queue.service';
 import { addChair, addWalkIn, moveToChair } from '../../walkin.service';
+import { shopTails } from '../../calendar.service';
 import { normalizeTrMobile } from '../phone';
 import { forShop, inOrder } from '../../tenant';
 import { DUMMY_HASH, verifyPassword } from '../auth';
@@ -174,8 +175,10 @@ export function boardRoutes(d: Deps) {
       const tv = b.scope === 'BOARD_TV';
       return b.db.run(async (tx) => {
         const shop = await tx.shop.findUniqueOrThrow({ where: { id: b.shopId }, select: { name: true, slug: true, shortCode: true, timezone: true, logoUrl: true } });
-        const date = localDateOf(+now, shop.timezone);
-        const { start, end } = dayBounds(date, shop.timezone);
+        // İş günü: dükkân gece yarısından sonra da açıksa (Cumartesi 09:00–00:30) o saatler hâlâ "bugün"dür
+        const tails = await shopTails(tx);
+        const date = businessDate(+now, shop.timezone, tails);
+        const { start, end } = businessBounds(date, shop.timezone, tails);
         const [staff, rows, services, links] = await inOrder(
           () => tx.staff.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }], select: { id: true, name: true, color: true } }),
           () => tx.appointment.findMany({
