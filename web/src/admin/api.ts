@@ -1,5 +1,6 @@
 // Süper Admin API istemcisi. Oturum (8 saat) yalnızca bu sekmede tutulur: sekme kapanınca yeniden giriş gerekir.
 import { ApiError } from '../api';
+import type { BoardProfile } from '../board/layout';
 
 export type Status = 'TRIAL' | 'ACTIVE' | 'PAST_DUE' | 'PASSIVE';
 export type EndKind = 'TRIAL_END' | 'PERIOD_END' | 'GRACE_END' | 'ENDED' | 'SUSPENDED' | 'NONE';
@@ -255,10 +256,19 @@ export function adminApi(token: string) {
     /** Platform ayarları: müşteriden telefon doğrulama kodu istensin mi */
     settings: () => get<PlatformSettings>('/admin/settings'),
     saveSettings: (body: PlatformSettings) => send<PlatformSettings>('PUT', '/admin/settings', body),
+    /** Salon ekranı (TV) görünümü: çözünürlüğe göre profiller ve bağlı TV'lerin bildirdiği boyutlar */
+    boardLayout: () => get<BoardLayoutData>('/admin/board-layout'),
+    saveBoardLayout: (profiles: BoardProfile[]) => send<{ profiles: BoardProfile[] }>('PUT', '/admin/board-layout', { profiles }),
   };
 }
 
 export type AdminApi = ReturnType<typeof adminApi>;
+
+export interface BoardLayoutData {
+  profiles: BoardProfile[];
+  defaults: BoardProfile[];
+  screens: { id: string; name: string; screen: string | null; lastSeenAt: string | null; shopId: string; shopName: string }[];
+}
 
 export interface PlatformSettings {
   phoneVerification: boolean;

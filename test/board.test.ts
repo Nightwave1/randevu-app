@@ -418,3 +418,25 @@ test('tezgâh: hemen başlat bir sonraki randevuya taşıyorsa söylenir', async
   const q = await req('POST', '/board/walk-ins', { token: tok, body: { name: 'Can Öz', serviceId: f.svc, staffId: f.mehmet, start: 'queue' } });
   assert.equal(new Date(q.body.startsAt).toISOString(), new Date(now + 45 * MIN).toISOString(), JSON.stringify(q.body));
 });
+
+test('salon ekranı: Süper Admin\'in görünüm profilleri TV\'ye gelir (tezgâha gelmez); ekran boyutu kaydedilir ve listede görünür', async () => {
+  const layout = [{ id: 'tek', name: 'Tek', maxWidth: null, chairs: 'grid2', scale: 110, queueWidth: 38, queueRows: 7, showQr: false }];
+  // Önceki testte ekranların bağlantısı kaldırıldı: yeni tablet ve TV
+  const setup = async (scope: string, name: string) => (await req('POST', '/board/setup', { body: { email: A.ownerEmail, password: 'sahip12345', scope, name } })).body.token as string;
+  const counter = await setup('BOARD_COUNTER', 'Tezgâh 2');
+  const tv = await setup('BOARD_TV', 'Salon TV 2');
+  await system.platformSetting.upsert({ where: { id: 1 }, update: { boardLayout: layout }, create: { id: 1, phoneVerification: true, boardLayout: layout } });
+  const r = await api.inject({ method: 'GET', url: '/board', headers: { authorization: `Bearer ${tv}`, 'x-screen': '1366x768' } });
+  assert.deepEqual(JSON.parse(r.body).layout, layout);
+  assert.equal((await req('GET', '/board', { token: counter })).body.layout, undefined, 'tezgâh tabletine görünüm gelmez');
+  const devices = (await req('GET', '/board/devices', { token: counter })).body.devices as { scope: string; screen: string | null }[];
+  assert.ok(devices.some((x) => x.scope === 'BOARD_TV' && x.screen === '1366x768'), 'TV boyutu listede');
+  // Hatalı başlık yok sayılır
+  await api.inject({ method: 'GET', url: '/board', headers: { authorization: `Bearer ${tv}`, 'x-screen': '<script>' } });
+  const again = (await req('GET', '/board/devices', { token: counter })).body.devices as { scope: string; screen: string | null }[];
+  assert.ok(again.some((x) => x.scope === 'BOARD_TV' && x.screen === '1366x768'));
+  // Bozuk kayıt olursa varsayılan (alt alta) gelir
+  await system.platformSetting.update({ where: { id: 1 }, data: { boardLayout: { bozuk: true } } });
+  assert.ok((JSON.parse((await api.inject({ method: 'GET', url: '/board', headers: { authorization: `Bearer ${tv}` } })).body).layout as { chairs: string }[]).every((p) => p.chairs === 'list'));
+  await system.platformSetting.update({ where: { id: 1 }, data: { boardLayout: null as never } });
+});

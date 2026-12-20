@@ -521,7 +521,8 @@ function Menu({ token, onClose, onUnpaired, say }: { token: string; onClose: () 
                     <strong>{d.name}</strong>
                     <span className="b-muted">
                       {' '}
-                      · {d.scope === 'BOARD_TV' ? 'TV' : 'Tablet'} · {d.current ? 'bu cihaz' : seen(d.lastSeenAt)}
+                      · {d.scope === 'BOARD_TV' ? 'TV' : 'Tablet'}
+                      {d.screen ? ` · ${d.screen.replace('x', '×')}` : ''} · {d.current ? 'bu cihaz' : seen(d.lastSeenAt)}
                     </span>
                   </span>
                   {!d.current && (

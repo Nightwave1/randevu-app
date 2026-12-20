@@ -1,5 +1,7 @@
 // Sıra ekranı API istemcisi. Cihaz belirteci bu tarayıcıda saklanır (dükkânın tableti / TV'si).
 import { ApiError } from '../api';
+import { screenSize } from './layout';
+import type { BoardProfile } from './layout';
 
 export type Scope = 'BOARD_COUNTER' | 'BOARD_TV';
 export type Status = 'BOOKED' | 'CHECKED_IN' | 'IN_PROGRESS' | 'COMPLETED' | 'NO_SHOW' | 'CANCELED';
@@ -54,6 +56,8 @@ export interface BoardData {
   doneCount: number;
   /** Yalnızca tezgâhta: kapıdan gelen müşteri için hizmetler; staffIds null = bütün çalışanlar verir */
   services?: BoardService[];
+  /** Yalnızca salon ekranında: Süper Admin'in çözünürlüğe göre görünüm profilleri */
+  layout?: BoardProfile[];
 }
 
 export interface BoardService {
@@ -71,6 +75,8 @@ export interface DeviceInfo {
   lastSeenAt: string | null;
   createdAt: string;
   current: boolean;
+  /** Ekranın bildirdiği boyut, "1920x1080" */
+  screen?: string | null;
 }
 
 // ───────────────────────── cihaz belirteci ─────────────────────────
@@ -97,8 +103,8 @@ export function saveDevice(v: { token: string; scope: Scope } | null) {
 
 // ───────────────────────── istekler ─────────────────────────
 
-async function call<T>(method: string, path: string, token: string | null, body?: unknown): Promise<T> {
-  const headers: Record<string, string> = { accept: 'application/json' };
+async function call<T>(method: string, path: string, token: string | null, body?: unknown, extra: Record<string, string> = {}): Promise<T> {
+  const headers: Record<string, string> = { accept: 'application/json', ...extra };
   if (token) headers.authorization = `Bearer ${token}`;
   if (body !== undefined) headers['content-type'] = 'application/json';
   let res: Response;
@@ -130,7 +136,8 @@ export const unpairSelf = (token: string) => call<null>('DELETE', '/board/me', t
 export const listDevices = (token: string) => call<{ devices: DeviceInfo[] }>('GET', '/board/devices', token);
 export const revokeDevice = (token: string, id: string) => call<null>('POST', `/board/devices/${id}/revoke`, token);
 
-export const getBoard = (token: string) => call<BoardData>('GET', '/board', token);
+// Ekran boyutu da gider: Süper Admin hangi TV'nin hangi görünüm profiline düştüğünü görür
+export const getBoard = (token: string) => call<BoardData>('GET', '/board', token, undefined, { 'x-screen': screenSize() });
 export const changeStatus = (token: string, id: string, p: { action: Action; revision: number; completeCurrent?: boolean }) =>
   call<{ status: Status; revision: number }>('PATCH', `/board/appointments/${id}/status`, token, p);
 export const undoStatus = (token: string, id: string, revision: number) =>

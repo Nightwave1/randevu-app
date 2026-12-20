@@ -103,42 +103,6 @@ export function prettyPhone(e164: string): string {
   return `0${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6, 8)} ${d.slice(8)}`;
 }
 
-/** Takvime eklemek için .ics dosyası indirir (iPhone'da doğrudan Takvim açılır). */
-export function downloadIcs(p: { id: string; title: string; startsAt: string; endsAt: string; location?: string | null; url: string }) {
-  const stamp = (iso: string) => new Date(iso).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
-  const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/[,;]/g, (c) => `\\${c}`).replace(/\n/g, '\\n');
-  const lines = [
-    'BEGIN:VCALENDAR',
-    'VERSION:2.0',
-    'PRODID:-//oleumsrandevu//randevu//TR',
-    'CALSCALE:GREGORIAN',
-    'BEGIN:VEVENT',
-    `UID:${p.id}@oleumsrandevu.app`,
-    `DTSTAMP:${stamp(new Date().toISOString())}`,
-    `DTSTART:${stamp(p.startsAt)}`,
-    `DTEND:${stamp(p.endsAt)}`,
-    `SUMMARY:${esc(p.title)}`,
-    ...(p.location ? [`LOCATION:${esc(p.location)}`] : []),
-    `DESCRIPTION:${esc(`Randevunu görmek ya da iptal etmek için: ${p.url}`)}`,
-    `URL:${p.url}`,
-    'BEGIN:VALARM',
-    'TRIGGER:-PT1H',
-    'ACTION:DISPLAY',
-    `DESCRIPTION:${esc(p.title)}`,
-    'END:VALARM',
-    'END:VEVENT',
-    'END:VCALENDAR',
-  ];
-  const blob = new Blob([lines.join('\r\n') + '\r\n'], { type: 'text/calendar;charset=utf-8' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = 'randevu.ics';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
-}
-
 // ───────────────────────── Türkçe ekler (özel isimler) ─────────────────────────
 
 const VOWELS = 'aeıioöuü';

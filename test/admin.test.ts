@@ -401,3 +401,37 @@ test('Platform ayarı: müşteri doğrulama kodu Süper Admin\'den açılır / k
   assert.equal(await system.auditLog.count({ where: { action: 'admin.platform.phone_verification' } }), before);
   assert.deepEqual((await req('PUT', '/admin/settings', { token, body: { phoneVerification: true } })).body, { phoneVerification: true });
 });
+
+test('Sıra ekranı görünümü: çözünürlüğe göre profiller, doğrulama, işlem geçmişi; TV\'lerin bildirdiği boyutlar', async () => {
+  await system.platformSetting.upsert({ where: { id: 1 }, update: { boardLayout: null as never }, create: { id: 1, phoneVerification: true } });
+  const g = await req('GET', '/admin/board-layout', { token });
+  assert.equal(g.status, 200);
+  assert.deepEqual(g.body.profiles, g.body.defaults, 'ayarlanmamışsa varsayılanlar');
+  assert.ok(g.body.profiles.every((p: { chairs: string }) => p.chairs === 'list'), 'varsayılan: koltuklar alt alta');
+  assert.equal(g.body.profiles.at(-1).maxWidth, null);
+  assert.equal((await req('GET', '/admin/board-layout')).status, 401);
+
+  const p = (o: object) => ({ id: 'a', name: 'A', maxWidth: 1400, chairs: 'grid2', scale: 100, queueWidth: 40, queueRows: 6, showQr: true, ...o });
+  for (const bad of [
+    [p({ maxWidth: 1400 })], // son profil "ve üstü" olmalı
+    [p({ maxWidth: 1600 }), p({ id: 'b', maxWidth: 1400 }), p({ id: 'c', maxWidth: null })], // sırasız
+    [p({}), p({ id: 'a', maxWidth: null })], // aynı kimlik
+    [p({ scale: 200, maxWidth: null })],
+    [p({ chairs: 'grid9', maxWidth: null })],
+    [],
+  ]) {
+    assert.equal((await req('PUT', '/admin/board-layout', { token, body: { profiles: bad } })).status, 400, JSON.stringify(bad));
+  }
+  const mine = [p({ id: 'kucuk', name: 'Küçük TV' }), p({ id: 'buyuk', name: 'Büyük TV', maxWidth: null, chairs: 'list', scale: 120, queueRows: 8, showQr: false })];
+  const ok = await req('PUT', '/admin/board-layout', { token, body: { profiles: mine } });
+  assert.equal(ok.status, 200);
+  assert.deepEqual((await req('GET', '/admin/board-layout', { token })).body.profiles, mine);
+  assert.ok(await system.auditLog.findFirst({ where: { action: 'admin.platform.board_layout', actorId: admin.user.id } }));
+
+  // Dükkânlardaki TV'lerin bildirdiği boyut listede
+  const shop = await system.shop.create({ data: { slug: `tv-boyut-${Date.now()}`, shortCode: `TVB${Date.now()}`.slice(0, 20), name: 'TV Boyut Berber' } });
+  await system.device.create({ data: { shopId: shop.id, name: 'Salon TV', scope: 'BOARD_TV', tokenHash: `x${Date.now()}`, screen: '1920x1080', lastSeenAt: new Date() } });
+  const screens = (await req('GET', '/admin/board-layout', { token })).body.screens as { shopName: string; screen: string }[];
+  assert.ok(screens.some((x) => x.shopName === 'TV Boyut Berber' && x.screen === '1920x1080'));
+  await system.platformSetting.update({ where: { id: 1 }, data: { boardLayout: null as never } });
+});

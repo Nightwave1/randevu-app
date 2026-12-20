@@ -209,6 +209,7 @@ model Device {
   scope      DeviceScope @default(BOARD_COUNTER)
   tokenHash  String      @unique
   lastSeenAt DateTime?   @db.Timestamptz(3)
+  screen     String? // ekranın tarayıcıya bildirdiği boyut, "1920x1080" (görünüm profili bu genişliğe göre seçilir)
   revokedAt  DateTime?   @db.Timestamptz(3)
   createdAt  DateTime    @default(now()) @db.Timestamptz(3)
 
@@ -581,6 +582,8 @@ model PlatformSetting {
   // Müşteri randevu alırken telefonuna doğrulama kodu gönderilsin mi. Kapalıyken ad ve telefon yeter; onay ve
   // hatırlatmalar o numaraya gider. Açılınca kodsuz açılmış oturumlar yeniden doğrulama ister.
   phoneVerification Boolean  @default(false)
+  // Salon ekranı (TV) görünümü: çözünürlüğe göre profiller (src/board-layout.ts). Boşsa varsayılanlar.
+  boardLayout       Json?
   updatedAt         DateTime @default(now()) @updatedAt @db.Timestamptz(3)
 }
 

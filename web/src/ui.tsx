@@ -80,6 +80,15 @@ export const SmsIcon = ({ size = 20 }: { size?: number }) => (
     <path d="M8 9h8M8 12.5h5" />
   </Svg>
 );
+/** Tarayıcı menüsü (⋮) */
+export const MoreIcon = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-label="⋮" role="img">
+    <circle cx="12" cy="5" r="2" />
+    <circle cx="12" cy="12" r="2" />
+    <circle cx="12" cy="19" r="2" />
+  </svg>
+);
+
 export const PinIcon = () => (
   <Svg size={16}>
     <path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z" />

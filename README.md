@@ -43,7 +43,8 @@ Vite + React + TypeScript, kütüphanesiz küçük yönlendirici. Adresler:
   rastgele numaralara SMS göndertemez), daha önce kodla doğrulanmış müşterinin adı kodsuz istekle değişmez. Kod
   açılınca kodsuz açılmış oturumlar yeniden doğrulama ister (sayfa kendiliğinden kod adımına döner).
 - Müşteri bu cihazda 30 gün hatırlanır; alınan randevular hizmet listesinin üstünde "Yaklaşan randevun" olarak görünür.
-- Ana ekrana ekleme: dükkâna özel manifest (`/public/shops/:slug/manifest.webmanifest`), service worker (`web/public/sw.js`, API'yi hiç önbelleğe almaz). Android'de "Ana ekrana ekle" düğmesi, iPhone'da Safari yönergesi gösterilir. Telefonlar kurulum için HTTPS ister; bilgisayarda `localhost` üzerinden de denenebilir.
+- Ana ekrana ekleme: dükkâna özel manifest (`/public/shops/:slug/manifest.webmanifest`), service worker (`web/public/sw.js`, API'yi hiç önbelleğe almaz). Tarayıcı kurulum penceresini sunuyorsa (Android Chrome, yalnızca HTTPS) "Ana ekrana ekle" düğmesi; sunmuyorsa Android'de "⋮ menü → Ana ekrana ekle" (Samsung İnternet: "≡ → Sayfayı ekle → Ana ekran"), iPhone'da Safari "Paylaş → Ana Ekrana Ekle" yönergesi. Android Chrome `http://192.168.x.x` gibi ağ adresinde kurulum penceresini, service worker'ı ve bildirimleri hiç açmaz (menüdeki "Ana ekrana ekle" yine çalışır, kısayol olarak); canlıda HTTPS ile tam uygulama olur. Telefonda denemek için Chrome'da `chrome://flags/#unsafely-treat-insecure-origin-as-secure` alanına `http://<bilgisayarın-ip'si>:5173` yazılıp açılabilir.
+- **Takvime ekle** (randevu alındı ekranı ve randevu sayfası): Android'de Google Takvim'in "etkinlik ekle" sayfası açılır (Android'deki Google Takvim `.ics` dosyasını açmaz); iPhone'da takvim dosyası sunucudan açılır (`GET /public/appointments/:manageToken/calendar.ics`, `text/calendar`) ve Safari "Takvime Ekle" penceresini gösterir; bilgisayarda "Google Takvim" ya da "Apple / Outlook (.ics)" seçilir. Dosyada başlık, saat, adres, haritadaki yer, randevu bağlantısı ve 1 saat önce hatırlatma var; iptal edilmiş randevu `METHOD:CANCEL` ile gelir.
 - Geliştirmede `/public/...` istekleri Vite tarafından API'ye aktarılır (`web/vite.config.ts`). Aynı Wi-Fi'daki telefondan `http://<bilgisayarın-ip'si>:5173/berber-mehmet` ile açılır.
 - Canlıda: `npm run web:build` → `web/dist/` sabit dosyalar. Ters vekil (nginx, Caddy) `/public/` isteklerini API'ye, geri kalan her adresi `index.html`'e yönlendirir (SPA).
 
@@ -148,7 +149,7 @@ Dükkândaki cihazda `http://<adres>/ekran` açılır. İki tür vardır:
 | Cihaz | Ne gösterir | Nasıl kurulur |
 | --- | --- | --- |
 | Tezgâh tableti | Koltuktakiler, sıra, bitenler; tam isim, telefon, berbere not. Tek dokunuş: Geldi, İşleme Al, Tamamla, Gelmedi; 10 saniye içinde Geri Al | Dükkân sahibinin e-posta ve şifresiyle bir kez |
-| Salon ekranı (TV) | Koltuktakiler ve sıradakiler; isimler kısaltılır ("Ahmet Y."), telefon ve buton yok; randevu QR kodu | TV'de çıkan 6 haneli kod tablette ⋯ menüsünden girilir (ya da sahip girişiyle) |
+| Salon ekranı (TV) | Koltuktakiler (varsayılan: alt alta) ve sıradakiler; isimler kısaltılır ("Ahmet Y."), telefon ve buton yok; randevu QR kodu. Görünüm Süper Admin → Sıra ekranı'ndan, çözünürlüğe göre | TV'de çıkan 6 haneli kod tablette ⋯ menüsünden girilir (ya da sahip girişiyle) |
 
 - Cihaz belirteci uzun ömürlüdür, yalnızca o cihazda durur; veritabanında özeti tutulur. Tabletteki menüden bağlı ekranlar görülür ve kaldırılır.
 - TV'ye müşterinin tam adı ve telefonu hiç gönderilmez (maskeleme sunucuda yapılır).
@@ -318,9 +319,20 @@ bildirim olarak da gelir. **SMS'in yerine değil, yanında** gider; bildirim iç
 
 `http://localhost:5173/admin`. Ekranlar: **Dükkânlar** (durum kartları, arama, süzgeç, son ödemeler), **Abonelikler**
 (ödemesi geciken, 14 gün içinde biten, pasif), **Ödemeler** (aylık tahsilat grafiği, aylık yinelenen gelir, liste),
-**Planlar**, **Sistem** (kullanım, **müşteri doğrulama kodu** anahtarı, günlük randevu grafiği, bildirim işçisinin
+**Planlar**, **Sıra ekranı** (salon TV'sinin çözünürlüğe göre görünümü, aşağıda), **Sistem** (kullanım, **müşteri doğrulama kodu** anahtarı, günlük randevu grafiği, bildirim işçisinin
 sağlığı, işlem geçmişi). Bir dükkâna
 tıklayınca ayrıntı açılır; adres satırında tutulur (`/admin?d=…`), geri tuşu çalışır.
+
+**Sıra ekranı (salon TV'si) görünümü.** Profiller çözünürlüğe göre: her profil bir genişliğe kadar geçerli, son profil
+"ve üstü" (varsayılan: Küçük ekran ≤1280, HD ≤1600, Full HD ≤2200, 2K / 4K). Her profilde koltuklar **alt alta** (her koltuk
+bir satır; çok koltukta satırlar küçülüp ekrana sığar), **2 sütun** ya da **3 sütun**; yazı boyutu (%60–160); sıradakiler
+sütununun genişliği; gösterilen sıradaki sayısı (sığmayanlar "+N kişi daha"); randevu QR kodu. Sağda gerçek salon ekranının
+örnek verilerle önizlemesi (seçilen boyutta çizilip küçültülür; koltuk ve sıra sayısı seçilir). Altta dükkânlardaki TV'lerin
+bildirdiği boyutlar ve hangi profile düştükleri ("Önizle"). Genişlik ekranın tarayıcıya bildirdiği CSS pikselidir (çoğu 4K
+televizyon 1920 bildirir); TV her istekte `x-screen: 1920x1080` gönderir (`Device.screen`), tablet menüsündeki "Bağlı
+ekranlar"da da görünür. Kayıt `PlatformSetting.boardLayout` (`src/board-layout.ts`); TV en geç 30 saniyede yeni görünüme
+geçer. Ekran kısa da olsa (tarayıcı çubuğu, farklı en-boy oranı) yazı yüksekliğe göre küçülür, içerik taşmaz; dikey
+duran ekranda sıradakiler koltukların altına geçer. Önizleme sayfası `/ekran?onizleme=1` (örnek veri, sunucuya istek atmaz).
 
 **Hesap.** Süper Admin kayıt sayfasından değil, komutla açılır (şifre komut satırına değil ortam değişkenine yazılır):
 
@@ -415,6 +427,7 @@ Müşteri (PWA), ön ek `/public`:
 | POST | `/public/appointments/:manageToken/cancel` | SMS bağlantısından iptal eder |
 | POST | `/public/appointments/:manageToken/channel` `{ channel }` | Mesajlar WhatsApp'tan mı SMS'ten mi gelsin (`WHATSAPP_OFF`: dükkân yalnızca SMS) |
 | GET | `/public/appointments/:manageToken/manifest.webmanifest` | iPhone: ana ekrana eklenen simge bu randevunun sayfasını açar |
+| GET | `/public/appointments/:manageToken/calendar.ics` | Takvim dosyası (iPhone "Takvime Ekle", bilgisayar takvimi) |
 | GET | `/public/push/key` | Bildirim için sunucunun açık anahtarı (yoksa `null`) |
 | GET | `/public/appointments/:manageToken/push?endpoint=` | Bu cihaz bu müşteri için açık mı |
 | POST | `/public/appointments/:manageToken/push` `{ endpoint, keys: { p256dh, auth } }` | Bildirimi aç (`PUSH_HOST_NOT_ALLOWED`, `INVALID_SUBSCRIPTION`, `PUSH_DISABLED`) |
@@ -488,6 +501,7 @@ Süper Admin (`Authorization: Bearer <admin oturumu>`; hepsi sistem kullanıcıs
 | GET / POST / PATCH | `/admin/plans`, `/admin/plans/:id` | Planlar |
 | GET | `/admin/system`, `/admin/audit?shopId` | Kullanım, bildirim kuyruğu sağlığı, işlem geçmişi |
 | GET / PUT | `/admin/settings` `{ phoneVerification }` | Platform ayarı: müşteriden doğrulama kodu istensin mi (işlem geçmişine yazılır) |
+| GET / PUT | `/admin/board-layout` `{ profiles }` | Salon ekranı görünümü: çözünürlüğe göre profiller (GET: varsayılanlar ve TV'lerin bildirdiği boyutlar) |
 
 Hatalar her zaman `{ "error": "KOD" }` biçimindedir: `VALIDATION` (400), `UNAUTHORIZED` (401), `FORBIDDEN` / `WRONG_SHOP` / `BOOKING_CLOSED` / `PASSWORD_CHANGE_REQUIRED` (403), `NOT_FOUND` (404), `SLOT_UNAVAILABLE` / `STALE_REVISION` / `ANOTHER_IN_PROGRESS` / `HAS_APPOINTMENTS` / `NOT_CANCELLABLE` / `STAFF_LIMIT` / `SERVICE_NEEDS_STAFF` / `SERVICE_NAME_TAKEN` / `SERVICE_IN_USE` / `STAFF_IN_USE` / `EMAIL_TAKEN` (409), `INVALID_TRANSITION` (422), `TOO_MANY_CODES` / `TOO_MANY_ATTEMPTS` (429, `Retry-After` başlığıyla).
 
@@ -552,13 +566,13 @@ ikinci kez çalıştırılırsa bir şey değiştirmez).
 npm test             # 36 birim test
 npm run test:e2e     # 17 uçtan uca test (servisler + RLS)
 npm run test:api     # 17 API testi
-npm run test:board   # 11 sıra ekranı testi (anlık akış, kapıdan gelen, boş koltuğa alma, koltuk ekleme dahil)
+npm run test:board   # 12 sıra ekranı testi (anlık akış, kapıdan gelen, boş koltuğa alma, koltuk ekleme, TV görünüm profilleri)
 npm run test:calendar # 8 takvim testi (yerel saatle kapatma, çakışma, geri aç, müşteri akışı, açılış / kapanış saatleri,
                      #   gece yarısından sonra kapanış)
 npm run test:notify  # 10 bildirim testi (metinler, karar kuralları, Netgsm / WhatsApp istekleri, WhatsApp kodu; veritabanı gerekmez)
 npm run test:worker  # 9 işçi testi (zamanında gönderim, atlama, erteleme, yeniden deneme, SMS'e düşme, iki işçi, telefonsuz müşteri)
-npm run test:admin   # 7 Süper Admin testi (iki adımlı giriş, deneme sınırı, dükkân açma, ödeme / askı / iade, raporlar, SMS kullanımı ve kota,
-                     #   müşteri doğrulama kodu anahtarı)
+npm run test:admin   # 8 Süper Admin testi (iki adımlı giriş, deneme sınırı, dükkân açma, ödeme / askı / iade, raporlar, SMS kullanımı ve kota,
+                     #   müşteri doğrulama kodu anahtarı, sıra ekranı görünümü)
 npm run test:catalog # 6 hizmet ve çalışan testi (geçici şifre, fiyat, plan sınırı, kim ne yapar, panel girişi, pasife alma)
 npm run test:settings # 4 ayar testi (bilgiler ve telefon, kuralların boş saatlere etkisi, kanal, adres değiştirme ve yönlendirme)
 npm run test:push    # 6 Web Push ve SMS hakkı testi (izinli sunucular, kuyruk, iki dükkân ve RLS; mesaj sahte push sunucusunda
@@ -568,8 +582,8 @@ npm run test:whatsapp # 8 kanal seçimi testi (kod WhatsApp'tan ve hakka sayılm
                      #   dükkânı, onayda / randevu sayfasında kanal değişince bekleyen mesajlar, dükkân ayarı, iptal, sayaç)
 npm run test:kodsuz  # 6 kodsuz randevu testi (kod kapalıyken kod yolu kapalı, ad ve telefonla randevu, isim kuralı,
                      #   en fazla 3 bekleyen randevu, adres başına sınır, kod açılınca kodsuz oturum reddedilir)
-npm run test:konum   # 6 logo ve konum testi (resim türü / ölçüsü, bağlantı okuma, logo yükle / değiştir / kaldır,
-                     #   RLS, kısa bağlantı ve çerez onayı, Google dışı reddedilir, konum kaydet / kaldır)
+npm run test:konum   # 7 logo, konum ve takvim dosyası testi (resim türü / ölçüsü, bağlantı okuma, logo yükle / değiştir / kaldır,
+                     #   RLS, kısa bağlantı ve çerez onayı, Google dışı reddedilir, konum kaydet / kaldır, .ics)
 ```
 
 `test:e2e`, `test:api`, `test:board`, `test:calendar`, `test:worker`, `test:admin`, `test:catalog`, `test:settings`, `test:push`, `test:whatsapp`, `test:kodsuz` ve `test:konum` için `APP_DATABASE_URL` ve `SYSTEM_DATABASE_URL` test veritabanını göstermelidir.

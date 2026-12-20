@@ -927,3 +927,10 @@ a {
     scroll-behavior: auto !important;
   }
 }
+
+/* Takvime ekle: bilgisayarda hangi takvim */
+.cal-menu {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}

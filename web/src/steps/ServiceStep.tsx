@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react';
 import { ApiError, getAppointment } from '../api';
 import type { ManagedAppointment, Service, Shop } from '../api';
 import { dateTimeLong, money } from '../format';
-import { useInstall } from '../install';
+import { isSamsungBrowser, useInstall } from '../install';
 import { linkProps } from '../router';
 import { forgetAppointment, getFlag, savedAppointments, setFlag } from '../storage';
-import { CalendarIcon, ChevronIcon, CloseIcon, ShareIcon } from '../ui';
+import { CalendarIcon, ChevronIcon, CloseIcon, MoreIcon, ShareIcon } from '../ui';
 
 export function ServiceStep({ shop, selected, onPick }: { shop: Shop; selected: string | null; onPick: (s: Service) => void }) {
   return (
@@ -91,6 +91,16 @@ function InstallHint({ shopName }: { shopName: string }) {
         <strong>{shopName} telefonunda uygulama gibi dursun</strong>
         {mode === 'prompt' ? (
           <span>Bir dahaki randevunu ana ekrandan tek dokunuşla al.</span>
+        ) : mode === 'android' ? (
+          isSamsungBrowser() ? (
+            <span>
+              Alttaki <b>≡</b> menüsüne dokun, <b>Sayfayı ekle</b> &gt; <b>Ana ekran</b>'ı seç.
+            </span>
+          ) : (
+            <span>
+              Sağ üstteki <MoreIcon /> menüsüne dokun, ardından <b>Ana ekrana ekle</b>'yi seç.
+            </span>
+          )
         ) : (
           <span>
             Safari'de alttaki <ShareIcon /> Paylaş simgesine dokun, ardından <b>Ana Ekrana Ekle</b>'yi seç.

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 
-// "Ana ekrana ekle": Android/Chrome'da tarayıcının kurulum penceresi açılır; iPhone'da
-// Safari bu pencereyi sunmadığı için kısa bir yönerge gösterilir.
+// "Ana ekrana ekle": tarayıcı kurulum penceresini sunuyorsa (Android/Chrome, yalnızca https) düğme; sunmuyorsa
+// iPhone'da Safari, Android'de tarayıcı menüsü için kısa bir yönerge. Android Chrome bu pencereyi http adreste
+// (ör. bilgisayara ağdan bağlanan telefon) hiç sunmaz; menüdeki "Ana ekrana ekle" yine çalışır.
 
 interface InstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -32,7 +33,16 @@ export function isIos(): boolean {
   return /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 }
 
-export type InstallMode = 'prompt' | 'ios' | null;
+export function isAndroid(): boolean {
+  return /android/i.test(navigator.userAgent);
+}
+
+/** Samsung İnternet: menüsü altta (≡) ve seçeneğin adı farklı */
+export function isSamsungBrowser(): boolean {
+  return /SamsungBrowser/i.test(navigator.userAgent);
+}
+
+export type InstallMode = 'prompt' | 'ios' | 'android' | null;
 
 export function useInstall(): { mode: InstallMode; install: () => Promise<void> } {
   const [, force] = useState(0);
@@ -41,7 +51,7 @@ export function useInstall(): { mode: InstallMode; install: () => Promise<void> 
     listeners.add(l);
     return () => void listeners.delete(l);
   }, []);
-  const mode: InstallMode = isStandalone() ? null : deferred ? 'prompt' : isIos() ? 'ios' : null;
+  const mode: InstallMode = isStandalone() ? null : deferred ? 'prompt' : isIos() ? 'ios' : isAndroid() ? 'android' : null;
   return {
     mode,
     install: async () => {

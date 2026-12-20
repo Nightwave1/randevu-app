@@ -5,6 +5,7 @@ import { getMe, pairingStatus, saveDevice, savedDevice, setupWithOwner, startPai
 import type { Scope } from './api';
 import { Counter } from './Counter';
 import { Tv } from './Tv';
+import { TvPreview } from './TvPreview';
 import './board.css';
 
 /**
@@ -13,11 +14,13 @@ import './board.css';
  */
 export function BoardApp() {
   const [device, setDevice] = useState(savedDevice);
+  // Süper Admin'deki görünüm önizlemesi (iframe): örnek verilerle salon ekranı
+  const preview = new URLSearchParams(location.search).has('onizleme');
 
   useEffect(() => {
     const html = document.documentElement;
     html.classList.add('board-mode');
-    html.classList.toggle('board-tv', device?.scope === 'BOARD_TV');
+    html.classList.toggle('board-tv', preview || device?.scope === 'BOARD_TV');
     document.title = 'Canlı sıra';
     let link = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
     if (!link) {
@@ -31,13 +34,14 @@ export function BoardApp() {
       html.classList.remove('board-mode', 'board-tv');
       document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#1E7A70');
     };
-  }, [device?.scope]);
+  }, [device?.scope, preview]);
 
   const unpaired = useCallback(() => {
     saveDevice(null);
     setDevice(null);
   }, []);
 
+  if (preview) return <TvPreview />;
   if (!device) {
     return (
       <Setup

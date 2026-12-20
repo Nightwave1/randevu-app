@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { ApiError, cancelAppointment, errorText, getAppointment, setMessageChannel } from '../api';
 import type { AppointmentStatus, ManagedAppointment, MsgChannel } from '../api';
-import { dateTimeLong, downloadIcs, money } from '../format';
+import { dateTimeLong, money } from '../format';
+import { CalendarButton } from '../CalendarButton';
 import { PushCard } from '../PushCard';
 import { linkProps } from '../router';
 import { forgetAppointment } from '../storage';
-import { CalendarIcon, Loading, Notice, Page, ScissorsIcon, ShopHeader } from '../ui';
+import { Loading, Notice, Page, ScissorsIcon, ShopHeader } from '../ui';
 
 const STATUS: Record<AppointmentStatus, { label: string; tone: 'ok' | 'info' | 'muted' | 'bad' }> = {
   BOOKED: { label: 'Onaylandı', tone: 'ok' },
@@ -148,22 +149,16 @@ export function ManagePage({ token }: { token: string }) {
 
         <div className="actions">
           {active && (
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={() =>
-                downloadIcs({
-                  id: a.id,
-                  title: `${a.serviceName} · ${a.shop.name}`,
-                  startsAt: a.startsAt,
-                  endsAt: a.endsAt,
-                  location: a.shop.address,
-                  url: location.href,
-                })
-              }
-            >
-              <CalendarIcon /> Takvime ekle
-            </button>
+            <CalendarButton
+              event={{
+                manageToken: token,
+                title: `${a.serviceName} · ${a.shop.name}`,
+                startsAt: a.startsAt,
+                endsAt: a.endsAt,
+                location: a.shop.address ?? a.shop.name,
+                details: `Berber: ${a.staffName}\nRandevunu görmek ya da iptal etmek için: ${location.origin}/r/${token}`,
+              }}
+            />
           )}
           {a.cancellable && !confirming && (
             <button type="button" className="btn btn-danger-outline" onClick={() => setConfirming(true)}>

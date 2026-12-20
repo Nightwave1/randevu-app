@@ -20,6 +20,7 @@
  *  GET   /admin/plans · POST /admin/plans · PATCH /admin/plans/:id
  *  GET   /admin/system                        kullanım, bildirim kuyruğu sağlığı, işlem geçmişi
  *  GET   /admin/settings · PUT /admin/settings   platform ayarları { phoneVerification } (müşteri doğrulama kodu)
+ *  GET   /admin/board-layout · PUT /admin/board-layout   salon ekranı (TV) görünümü: çözünürlüğe göre profiller; bağlı TV'lerin boyutları
  */
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -28,6 +29,7 @@ import { PAYMENT_METHODS, createShop, recordPayment, refundPayment, resetOwnerPa
 import { slugProblem, slugify } from '../../admin/slug';
 import { generateSecret, otpauthUrl, verifyCode } from '../../admin/totp';
 import { platformSettings, setPhoneVerification } from '../../platform';
+import { BoardLayoutSchema, DEFAULT_BOARD_LAYOUT, boardLayout, setBoardLayout } from '../../board-layout';
 import { DUMMY_HASH, bearer, signAdmin, verifyAdmin, verifyPassword } from '../auth';
 import { HttpError } from '../errors';
 import { Limiter } from '../ratelimit';
@@ -317,6 +319,31 @@ export function adminRoutes(d: Deps) {
       const admin = await requireAdmin(d, req);
       const body = z.object({ phoneVerification: z.boolean() }).parse(req.body);
       return setPhoneVerification(d.system, body.phoneVerification, admin.id);
+    });
+
+    // Salon ekranı görünümü. Yanında dükkânlardaki TV'lerin bildirdiği ekran boyutları (hangi profile düştükleri)
+    f.get('/admin/board-layout', async (req) => {
+      await requireAdmin(d, req);
+      const [profiles, screens] = await Promise.all([
+        boardLayout(d.system),
+        d.system.device.findMany({
+          where: { scope: 'BOARD_TV', revokedAt: null },
+          orderBy: [{ lastSeenAt: { sort: 'desc', nulls: 'last' } }],
+          take: 100,
+          select: { id: true, name: true, screen: true, lastSeenAt: true, shop: { select: { id: true, name: true } } },
+        }),
+      ]);
+      return {
+        profiles,
+        defaults: DEFAULT_BOARD_LAYOUT,
+        screens: screens.map((x) => ({ id: x.id, name: x.name, screen: x.screen, lastSeenAt: x.lastSeenAt, shopId: x.shop.id, shopName: x.shop.name })),
+      };
+    });
+
+    f.put('/admin/board-layout', async (req) => {
+      const admin = await requireAdmin(d, req);
+      const body = z.object({ profiles: BoardLayoutSchema }).parse(req.body);
+      return { profiles: await setBoardLayout(d.system, body.profiles, admin.id) };
     });
 
     f.get('/admin/audit', async (req) => {

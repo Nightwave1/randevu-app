@@ -97,6 +97,7 @@ export function providerLabel(p: { provider: string; method: Method | null }): s
 const ACTION_LABEL: Record<string, string> = {
   'admin.shop.sms_quota': 'Aylık SMS hakkı değişti',
   'admin.platform.phone_verification': 'Müşteri doğrulama kodu',
+  'admin.platform.board_layout': 'Sıra ekranı görünümü değişti',
   'admin.shop.create': 'Dükkân açıldı',
   'admin.shop.publish': 'Yayına alındı',
   'admin.shop.unpublish': 'Yayından kaldırıldı',

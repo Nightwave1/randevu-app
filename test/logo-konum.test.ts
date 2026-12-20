@@ -229,3 +229,19 @@ test('konum: kaydedilir, müşteri sayfasında ve randevu sayfasında görünür
   // Veritabanı da yarım konumu kabul etmez
   await assert.rejects(system.shop.update({ where: { id: shop.id }, data: { latitude: 41 } }));
 });
+
+test('takvim dosyası: sunucudan text/calendar; başlık, saat, adres, konum, 1 saat önce hatırlatma; iptal edilince CANCEL', async () => {
+  await req('PATCH', '/panel/settings', { token: owner, body: { location: { latitude: 41.043123, longitude: 29.007432, mapsUrl: null } } });
+  const r = await req('GET', `/public/appointments/${manageToken}/calendar.ics`);
+  assert.equal(r.status, 200);
+  assert.match(String(r.headers['content-type']), /^text\/calendar/);
+  const ics = Buffer.from(r.raw).toString('utf8').replace(/\r\n /g, '');
+  for (const line of ['BEGIN:VEVENT', 'SUMMARY:Fön · Konum Berber', 'LOCATION:Moda Cd. 1\\, Kadıköy', 'GEO:41.043123;29.007432', 'TRIGGER:-PT1H', 'STATUS:CONFIRMED']) {
+    assert.ok(ics.includes(line), line);
+  }
+  assert.ok(Buffer.from(r.raw).toString('utf8').split('\r\n').every((l) => Buffer.byteLength(l) <= 75), 'satırlar 75 baytta katlanır');
+  await system.appointment.update({ where: { manageToken }, data: { status: 'CANCELED' } });
+  const c = Buffer.from((await req('GET', `/public/appointments/${manageToken}/calendar.ics`)).raw).toString('utf8');
+  assert.ok(c.includes('METHOD:CANCEL') && c.includes('STATUS:CANCELLED') && !c.includes('VALARM'));
+  assert.equal((await req('GET', '/public/appointments/yok/calendar.ics')).status, 404);
+});

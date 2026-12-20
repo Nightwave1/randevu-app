@@ -10,17 +10,19 @@ import { ShopDetailScreen } from './ShopDetail';
 import { ShopsScreen, SubscriptionsScreen } from './Shops';
 import { SystemScreen } from './System';
 import './admin.css';
+import { BoardLayoutScreen } from './BoardLayout';
 
 /**
  * /admin: Süper Admin paneli. Ekran ve açık dükkân adres satırında tutulur (?s=odemeler, ?d=<dükkân>),
  * böylece tarayıcının geri tuşu ve yer imleri çalışır. /admin/... yolları API'ye aittir; sayfa yalnızca /admin.
  */
-export type Screen = 'dukkanlar' | 'abonelikler' | 'odemeler' | 'planlar' | 'sistem';
+export type Screen = 'dukkanlar' | 'abonelikler' | 'odemeler' | 'planlar' | 'ekran' | 'sistem';
 const SCREENS: { id: Screen; label: string }[] = [
   { id: 'dukkanlar', label: 'Dükkânlar' },
   { id: 'abonelikler', label: 'Abonelikler' },
   { id: 'odemeler', label: 'Ödemeler' },
   { id: 'planlar', label: 'Planlar' },
+  { id: 'ekran', label: 'Sıra ekranı' },
   { id: 'sistem', label: 'Sistem' },
 ];
 
@@ -146,6 +148,8 @@ export function AdminApp() {
           <PaymentsScreen api={api} go={go} />
         ) : nav.screen === 'planlar' ? (
           <PlansScreen api={api} />
+        ) : nav.screen === 'ekran' ? (
+          <BoardLayoutScreen api={api} />
         ) : nav.screen === 'sistem' ? (
           <SystemScreen api={api} go={go} />
         ) : (

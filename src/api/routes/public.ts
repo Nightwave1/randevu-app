@@ -13,6 +13,7 @@
  *  POST /shops/:slug/otp/verify              kodu doğrula → müşteri belirteci
  *  POST /shops/:slug/appointments            randevu al (müşteri belirteci gerekir)
  *  GET  /appointments/:manageToken           SMS bağlantısından randevuyu gör
+ *  GET  /appointments/:manageToken/calendar.ics   takvim dosyası (iPhone "Takvime Ekle", bilgisayar takvimi)
  *  POST /appointments/:manageToken/cancel    SMS bağlantısından iptal et
  *  POST /appointments/:manageToken/channel   { channel } mesajlar WhatsApp'tan mı SMS'ten mi gelsin (müşterinin bütün randevuları)
  *  GET  /appointments/:manageToken/manifest.webmanifest   iPhone: ana ekrana eklenen simge bu randevunun sayfasını açar
@@ -44,6 +45,7 @@ import { normalizeTrMobile } from '../phone';
 import { bookingOpen, effectiveStatus } from '../subscription';
 import { nowOf, requireCustomer, shopFromSlug } from '../context';
 import type { Deps } from '../context';
+import { buildIcs } from '../../ics';
 
 const Slug = z.object({ slug: z.string().min(1).max(80) });
 const Day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'YYYY-AA-GG biçiminde olmalı');
@@ -376,6 +378,40 @@ export function publicRoutes(d: Deps) {
         // Mesajlar şu an nereden geliyor; whatsapp: müşteri değiştirebilir mi
         messages: { channel: shownChannel(a.shop.notifyChannels, a.customer.notifyChannel), whatsapp: offersWhatsApp(a.shop.notifyChannels) },
       };
+    });
+
+    // Takvim dosyası (iPhone Safari "Takvime Ekle" penceresini açar; bilgisayarda takvim uygulaması). Bağlantıyı bilen
+    // randevunun sahibidir (iptal bağlantısı gibi). İptal edilmiş randevu takvimden kaldırılmak üzere CANCEL olarak gelir.
+    f.get('/appointments/:token/calendar.ics', async (req, reply) => {
+      const { token } = ManageToken.parse(req.params);
+      const a = await d.system.appointment.findUnique({
+        where: { manageToken: token },
+        include: { shop: { select: { name: true, address: true, latitude: true, longitude: true, mapsUrl: true } }, staff: { select: { name: true } } },
+      });
+      if (!a) throw new HttpError(404, 'NOT_FOUND');
+      const origin = process.env.PUBLIC_URL?.replace(/\/+$/, '') || (req.headers.origin ?? '');
+      const manage = origin ? `${origin}/r/${token}` : null;
+      const maps =
+        a.shop.mapsUrl ?? (a.shop.latitude !== null && a.shop.longitude !== null ? `https://www.google.com/maps/search/?api=1&query=${a.shop.latitude}%2C${a.shop.longitude}` : null);
+      const ics = buildIcs({
+        uid: a.id,
+        start: a.startsAt,
+        end: a.endsAt,
+        title: `${a.serviceName} · ${a.shop.name}`,
+        location: a.shop.address ?? a.shop.name,
+        geo: a.shop.latitude !== null && a.shop.longitude !== null ? { latitude: a.shop.latitude, longitude: a.shop.longitude } : null,
+        description: [`Berber: ${a.staff.name}`, maps ? `Yol tarifi: ${maps}` : null, manage ? `Randevunu görmek ya da iptal etmek için: ${manage}` : null]
+          .filter(Boolean)
+          .join('\n'),
+        url: manage,
+        canceled: a.status === 'CANCELED',
+      });
+      return reply
+        .header('content-type', 'text/calendar; charset=utf-8')
+        .header('content-disposition', 'inline; filename="randevu.ics"')
+        .header('cache-control', 'no-store')
+        .header('x-content-type-options', 'nosniff')
+        .send(ics);
     });
 
     // Müşteri mesajların nereden geleceğini değiştirir (randevu sayfası). Bütün randevularının bekleyen mesajları

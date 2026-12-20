@@ -24,6 +24,7 @@ import { actionsFor, buildBoard, maskName } from '../../queue';
 import { changeStatus, undoStatus } from '../../queue.service';
 import { addChair, addWalkIn, moveToChair } from '../../walkin.service';
 import { shopTails } from '../../calendar.service';
+import { boardLayout } from '../../board-layout';
 import { normalizeTrMobile } from '../phone';
 import { forShop, inOrder } from '../../tenant';
 import { DUMMY_HASH, verifyPassword } from '../auth';
@@ -145,7 +146,7 @@ export function boardRoutes(d: Deps) {
     f.get('/board/devices', async (req) => {
       const b = await requireBoard(d, req, ['BOARD_COUNTER']);
       const rows = await b.db.run((tx) =>
-        tx.device.findMany({ where: { revokedAt: null }, orderBy: { createdAt: 'asc' }, select: { id: true, name: true, scope: true, lastSeenAt: true, createdAt: true } }),
+        tx.device.findMany({ where: { revokedAt: null }, orderBy: { createdAt: 'asc' }, select: { id: true, name: true, scope: true, lastSeenAt: true, createdAt: true, screen: true } }),
       );
       return { devices: rows.map((r) => ({ ...r, current: r.id === b.deviceId })) };
     });
@@ -223,7 +224,7 @@ export function boardRoutes(d: Deps) {
           done: tv ? [] : board.done.slice(0, 30).map((a) => view(a.id)),
           doneCount: board.done.length,
           ...(tv
-            ? {}
+            ? { layout: await boardLayout(d.system) } // salon ekranı: Süper Admin'in çözünürlüğe göre görünüm profilleri
             : {
                 services: services.map((s) => {
                   const who = links.filter((l) => l.serviceId === s.id).map((l) => l.staffId);

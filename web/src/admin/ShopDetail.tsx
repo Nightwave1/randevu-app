@@ -6,7 +6,7 @@ import { SmsUsageCard } from './SmsUsage';
 import { CopyButton, Field, Loading, Modal, PageHead, PaymentBadge, StatusBadge, useLoad } from './ui';
 
 type Dialog = 'payment' | 'trial' | 'grace' | 'suspend' | 'plan' | 'password' | { refund: Payment } | null;
-const BACK: Record<Screen, string> = { dukkanlar: 'Dükkânlar', abonelikler: 'Abonelikler', odemeler: 'Ödemeler', planlar: 'Planlar', sistem: 'Sistem' };
+const BACK: Record<Screen, string> = { dukkanlar: 'Dükkânlar', abonelikler: 'Abonelikler', odemeler: 'Ödemeler', planlar: 'Planlar', ekran: 'Sıra ekranı', sistem: 'Sistem' };
 
 export function ShopDetailScreen({ api, shopId, go, back }: { api: AdminApi; shopId: string; go: Go; back: Screen }) {
   const d = useLoad(() => api.shop(shopId), [api, shopId]);

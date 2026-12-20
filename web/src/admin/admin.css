@@ -1241,3 +1241,124 @@ html.admin-mode body {
   margin: 10px 0 0 28px;
   font-size: 13px;
 }
+
+/* ── Sıra ekranı (TV) görünümü ── */
+.a-tv-lead {
+  margin: -8px 0 16px;
+  max-width: 900px;
+}
+.a-tv {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  gap: 20px;
+  align-items: start;
+  margin-bottom: 20px;
+}
+@media (max-width: 1100px) {
+  .a-tv {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.a-tv-preview {
+  position: sticky;
+  top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+@media (max-width: 1100px) {
+  .a-tv-preview {
+    position: static;
+    order: -1;
+  }
+}
+.a-tv-profiles {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.a-tv-profile {
+  margin: 0;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--a-line, #e3e6eb);
+  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.a-tv-profile.on {
+  border-color: #1e7a70;
+  box-shadow: 0 0 0 1px #1e7a70 inset;
+}
+.a-tv-profile legend {
+  padding: 0 6px;
+  font-weight: 700;
+  font-size: 15px;
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+.a-tv-profile legend small {
+  font-weight: 500;
+  font-size: 12.5px;
+  color: var(--a-muted, #5b6472);
+}
+.a-tv-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: end;
+}
+.a-tv-grid input[type='range'] {
+  height: 40px;
+  padding: 0;
+  accent-color: #1e7a70;
+}
+.a-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.a-check input {
+  width: 18px;
+  height: 18px;
+  accent-color: #1e7a70;
+}
+.a-tv-remove {
+  align-self: flex-start;
+  color: #b42318;
+}
+.a-tv-add {
+  align-self: flex-start;
+}
+.a-tv-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+.a-tv-controls .a-field {
+  width: 150px;
+}
+.a-tv-controls p {
+  margin: 0 0 10px;
+}
+.a-tv-frame-box {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 12px;
+  background: #0f1216;
+  border: 1px solid var(--a-line, #e3e6eb);
+}
+.a-tv-frame-box iframe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border: 0;
+  transform-origin: 0 0;
+}

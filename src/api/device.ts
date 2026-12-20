@@ -13,6 +13,7 @@ import { bearer } from './auth';
 import type { Deps } from './context';
 import { nowOf } from './context';
 import { HttpError } from './errors';
+import { screenOf } from '../board-layout';
 
 export type BoardScope = 'BOARD_COUNTER' | 'BOARD_TV';
 
@@ -43,8 +44,10 @@ export async function requireBoard(d: Deps, req: FastifyRequest, scopes: BoardSc
     if (!device || device.revokedAt) throw new HttpError(401, 'DEVICE_NOT_PAIRED');
     if (!scopes.includes(device.scope)) throw new HttpError(403, 'FORBIDDEN');
     const now = nowOf(d);
-    if (!device.lastSeenAt || +now - +device.lastSeenAt > SEEN_EVERY_MS) {
-      await d.system.device.update({ where: { id: device.id }, data: { lastSeenAt: now } });
+    // Ekran boyutu (x-screen: 1920x1080): Süper Admin hangi görünüm profilinin uygulandığını görür
+    const screen = screenOf(req.headers['x-screen']);
+    if (!device.lastSeenAt || +now - +device.lastSeenAt > SEEN_EVERY_MS || (screen && screen !== device.screen)) {
+      await d.system.device.update({ where: { id: device.id }, data: { lastSeenAt: now, ...(screen ? { screen } : {}) } });
     }
     return { shopId: device.shopId, db: forShop(d.app, device.shopId), scope: device.scope, deviceId: device.id, userId: null, role: null };
   }

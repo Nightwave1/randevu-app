@@ -1,8 +1,9 @@
 import type { Booked, Shop } from '../api';
-import { dateTimeLong, downloadIcs, money } from '../format';
+import { dateTimeLong, money } from '../format';
+import { CalendarButton } from '../CalendarButton';
 import { PushCard } from '../PushCard';
 import { navigate } from '../router';
-import { CalendarIcon, CheckIcon } from '../ui';
+import { CheckIcon } from '../ui';
 
 export function DoneStep({ shop, booked, onNew }: { shop: Shop; booked: Booked; onNew: () => void }) {
   const staffName = shop.staff.find((m) => m.id === booked.staffId)?.name ?? '';
@@ -44,22 +45,16 @@ export function DoneStep({ shop, booked, onNew }: { shop: Shop; booked: Booked; 
       </dl>
       <PushCard manageToken={booked.manageToken} pushKey={shop.pushKey} pushOnly1h={shop.pushOnly1h} channel={booked.notifyChannel} />
       <div className="actions">
-        <button
-          type="button"
-          className="btn btn-secondary"
-          onClick={() =>
-            downloadIcs({
-              id: booked.id,
-              title: `${booked.serviceName} · ${shop.name}`,
-              startsAt: booked.startsAt,
-              endsAt: booked.endsAt,
-              location: shop.address,
-              url: manageUrl,
-            })
-          }
-        >
-          <CalendarIcon /> Takvime ekle
-        </button>
+        <CalendarButton
+          event={{
+            manageToken: booked.manageToken,
+            title: `${booked.serviceName} · ${shop.name}`,
+            startsAt: booked.startsAt,
+            endsAt: booked.endsAt,
+            location: shop.address ?? shop.name,
+            details: `Berber: ${staffName}\nRandevunu görmek ya da iptal etmek için: ${manageUrl}`,
+          }}
+        />
         <button type="button" className="btn btn-secondary" onClick={() => navigate(`/r/${booked.manageToken}`)}>
           Randevumu gör ya da iptal et
         </button>
