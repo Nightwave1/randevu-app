@@ -39,6 +39,17 @@ GIRDI=${RANDEVU_GIRDI:-/dev/tty} # soruların cevabı buradan okunur
 _adim() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
 _hata() { printf '\n\033[1;31mHATA: %s\033[0m\n' "$*" >&2; exit 1; }
 
+# apt-get: yeni açılan bulut sunucusu ilk dakikalarda kendini güncellerken apt kilitlidir; beklenir ve yeniden denenir.
+apt_al() {
+  local i
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=120 -qq "$@" && return 0
+    printf '    apt meşgul ya da hata verdi (sunucu ilk açılışta kendini güncelliyor olabilir); %s/10, 15 sn sonra yeniden...\n' "$i" >&2
+    sleep 15
+  done
+  return 1
+}
+
 # Uygulama kullanıcısı olarak çalıştır. İkinci argümandan itibaren komut; -w ile ortam değişkeni aktarılır.
 uyg() {
   if [[ -n $TEST ]]; then (cd "$KOK" && "$@"); else (cd "$KOK" && runuser -u "$KULLANICI" -- "$@"); fi
@@ -81,7 +92,7 @@ kodu_getir() {
     grep -qi ubuntu /etc/os-release 2>/dev/null || _hata 'Bu betik Ubuntu için yazıldı (22.04 ya da 24.04).'
     if ! command -v git >/dev/null || ! command -v curl >/dev/null; then
       _adim 'git ve curl kuruluyor'
-      apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git curl ca-certificates >/dev/null
+      apt_al update && apt_al install -y git curl ca-certificates >/dev/null
     fi
     if ! id "$KULLANICI" >/dev/null 2>&1; then
       _adim "Uygulama kullanıcısı açılıyor: $KULLANICI"
@@ -117,8 +128,8 @@ paketler() {
   [[ -n $TEST ]] && return 0
   adim 'Sistem paketleri'
   export DEBIAN_FRONTEND=noninteractive
-  apt-get update -qq
-  apt-get install -y -qq postgresql cron openssl gnupg debian-keyring debian-archive-keyring apt-transport-https >/dev/null
+  apt_al update
+  apt_al install -y postgresql cron openssl gnupg debian-keyring debian-archive-keyring apt-transport-https >/dev/null
   bilgi "PostgreSQL $(runuser -u postgres -- psql -XAtc 'show server_version' | cut -d' ' -f1)"
 
   local nodever
@@ -127,7 +138,7 @@ paketler() {
     bilgi 'Node.js 22 kuruluyor (NodeSource)'
     curl -fsSL https://deb.nodesource.com/setup_22.x -o /tmp/nodesource_setup.sh
     bash /tmp/nodesource_setup.sh >/dev/null
-    apt-get install -y -qq nodejs >/dev/null
+    apt_al install -y nodejs >/dev/null
   fi
   bilgi "Node.js $(node -v)"
 
@@ -136,12 +147,12 @@ paketler() {
     if curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --batch --yes --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg \
       && curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' -o /etc/apt/sources.list.d/caddy-stable.list; then
       chmod o+r /usr/share/keyrings/caddy-stable-archive-keyring.gpg /etc/apt/sources.list.d/caddy-stable.list
-      apt-get update -qq
+      apt_al update
     else
       uyari 'Caddy deposuna ulaşılamadı; Ubuntu deposundaki sürüm kurulacak'
       rm -f /etc/apt/sources.list.d/caddy-stable.list
     fi
-    apt-get install -y -qq caddy >/dev/null
+    apt_al install -y caddy >/dev/null
   fi
   bilgi "Caddy $(caddy version | cut -d' ' -f1)"
 }
